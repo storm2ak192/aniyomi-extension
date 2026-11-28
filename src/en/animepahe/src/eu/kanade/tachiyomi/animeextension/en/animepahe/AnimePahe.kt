@@ -132,9 +132,12 @@ class AnimePahe : Source() {
         return anime.apply {
             title = doc.selectFirst("h1")?.text()?.trim()
                 ?.takeIf { it.isNotEmpty() } ?: title
-            thumbnail_url = doc.selectFirst("meta[property=og:image]")?.attr("content")
+            // og:image is the site favicon on animepahe.ws, never the cover; the real
+            // poster lives in .series-poster-box. Keep the listing thumbnail as fallback.
+            thumbnail_url = doc.selectFirst(".series-poster-box img")?.attr("src")
                 ?.takeIf { it.startsWith("http") } ?: thumbnail_url
-            description = doc.selectFirst("meta[property=og:description]")?.attr("content")?.trim()
+            // og:description is SEO boilerplate; the real synopsis is .series-synopsis-text.
+            description = doc.selectFirst(".series-synopsis-text")?.text()?.trim()
                 ?.takeIf { it.isNotEmpty() } ?: description
             status = when {
                 pageText.contains("Status: Currently Airing", ignoreCase = true) -> SAnime.ONGOING
@@ -172,7 +175,8 @@ class AnimePahe : Source() {
     override suspend fun getHosterList(episode: SEpisode): List<Hoster> {
         val playUrl = abs(episode.url)
         // Play pages are served as HTTP 404 with the real body; read it regardless.
-        val response = client.get(playUrl.toHttpUrl(), headers("$baseUrl/"))
+        // ensureSuccess = false: play pages are served as HTTP 404 with the real body.
+        val response = client.get(playUrl.toHttpUrl(), headers("$baseUrl/"), ensureSuccess = false)
         val body = response.body.string()
         val hosters = mutableListOf<Hoster>()
         MEGAPLAY_RE.find(body)?.let { match ->
