@@ -53,8 +53,6 @@ class AnimePahe : Source() {
 
     override val supportsLatest = true
 
-    private val json = Json { ignoreUnknownKeys = true }
-
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         // No user-configurable settings.
     }
@@ -112,7 +110,7 @@ class AnimePahe : Source() {
         val encoded = URLEncoder.encode(search, "UTF-8")
         val url = "$baseUrl/wp-json/wp/v2/search?search=$encoded&per_page=$SEARCH_PAGE_SIZE&page=$page&subtype=anime_series"
         val response = client.get(url.toHttpUrl(), headers("$baseUrl/"))
-        val results = json.parseToJsonElement(response.body.string()).jsonArray
+        val results = Json.parseToJsonElement(response.body.string()).jsonArray
         val items = results.mapNotNull { element ->
             val obj = element.jsonObject
             val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -212,7 +210,7 @@ class AnimePahe : Source() {
             throw Exception("AnimePahe: sources request answered HTTP ${sourcesResponse.code}")
         }
         val enc = try {
-            json.parseToJsonElement(sourcesBody).jsonObject["enc"]?.jsonPrimitive?.contentOrNull
+            Json.parseToJsonElement(sourcesBody).jsonObject["enc"]?.jsonPrimitive?.contentOrNull
         } catch (_: Throwable) {
             null
         } ?: throw Exception("AnimePahe: sources data unreadable")
@@ -243,7 +241,7 @@ class AnimePahe : Source() {
             IvParameterSpec(MEGA_IV.toByteArray(Charsets.UTF_8)),
         )
         val plain = String(cipher.doFinal(cipherText), Charsets.UTF_8)
-        json.parseToJsonElement(plain).jsonObject["file"]?.jsonPrimitive?.contentOrNull
+        Json.parseToJsonElement(plain).jsonObject["file"]?.jsonPrimitive?.contentOrNull
     } catch (_: Throwable) {
         null
     }
