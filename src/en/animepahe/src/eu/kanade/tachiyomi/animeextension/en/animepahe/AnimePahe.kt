@@ -238,7 +238,7 @@ class AnimePahe : Source() {
      * Expands an HLS master playlist into one Video per quality so the picker can offer
      * real choices. Returns an empty list on any failure, leaving the auto entry alone.
      */
-    private fun hlsVariants(masterUrl: String, videoHeaders: Headers): List<Video> {
+    private suspend fun hlsVariants(masterUrl: String, videoHeaders: Headers): List<Video> {
         val playlist = try {
             client.get(masterUrl.toHttpUrl(), videoHeaders).body.string()
         } catch (_: Throwable) {
