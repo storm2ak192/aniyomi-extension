@@ -20,6 +20,7 @@ import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import java.net.URI
 import java.net.URLEncoder
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -226,7 +227,47 @@ class AnimePahe : Source() {
             .add("User-Agent", userAgent)
             .add("Referer", "https://megaplay.buzz/")
             .build()
-        return listOf(Video(masterUrl, "Kwik (multi quality)", headers = videoHeaders))
+
+        // Auto (master playlist) stays first; individual qualities follow, best first.
+        val videos = mutableListOf(Video(masterUrl, "Kwik (auto)", headers = videoHeaders))
+        videos += hlsVariants(masterUrl, videoHeaders)
+        return videos
+    }
+
+    /**
+     * Expands an HLS master playlist into one Video per quality so the picker can offer
+     * real choices. Returns an empty list on any failure, leaving the auto entry alone.
+     */
+    private fun hlsVariants(masterUrl: String, videoHeaders: Headers): List<Video> {
+        val playlist = try {
+            client.get(masterUrl.toHttpUrl(), videoHeaders).body.string()
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        if (!playlist.contains("#EXT-X-STREAM-INF")) return emptyList()
+
+        val lines = playlist.lines()
+        val variants = mutableListOf<Pair<Int, Video>>()
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index].trim()
+            if (line.startsWith("#EXT-X-STREAM-INF")) {
+                val height = RESOLUTION_RE.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                val uri = lines.drop(index + 1)
+                    .firstOrNull { it.isNotBlank() && !it.trimStart().startsWith("#") }
+                    ?.trim()
+                if (uri != null) {
+                    val url = try {
+                        URI(masterUrl).resolve(uri).toString()
+                    } catch (_: Throwable) {
+                        uri
+                    }
+                    variants += (height ?: 0) to Video(url, "Kwik " + (height?.toString() ?: "?") + "p", headers = videoHeaders)
+                }
+            }
+            index++
+        }
+        return variants.sortedByDescending { it.first }.map { it.second }
     }
 
     override fun getFilterList(): AnimeFilterList = AnimeFilterList()
@@ -261,5 +302,6 @@ class AnimePahe : Source() {
         private val EP_ONCLICK_RE = Regex("""window\.location='([^']+)'""")
         private val MEGAPLAY_RE = Regex("""https://megaplay\.buzz/videojs/stream/[^"'\s\\]+""")
         private val DATA_ID_RE = Regex("""data-id="(\d+)""")
+        private val RESOLUTION_RE = Regex("""RESOLUTION=\d+x(\d+)""")
     }
 }
