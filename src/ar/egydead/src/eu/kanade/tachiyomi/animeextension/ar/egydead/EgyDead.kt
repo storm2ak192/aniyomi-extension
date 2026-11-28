@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.animeextension.ar.egydead
 
 import android.webkit.WebSettings
+import androidx.preference.EditTextPreference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
@@ -41,7 +42,12 @@ class EgyDead : Source() {
 
     override val lang = "ar"
 
-    override val baseUrl = "https://egweg1.sbs"
+    override val baseUrl: String
+        get() = preferences.getString(PREF_DOMAIN, DEFAULT_DOMAIN)
+            ?.trim()
+            ?.trimEnd('/')
+            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?: DEFAULT_DOMAIN
 
     override val supportsLatest = true
 
@@ -49,7 +55,21 @@ class EgyDead : Source() {
     // one doubles the bypass stall, so this source relies on the stock client.
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
-        // No user-configurable settings.
+        EditTextPreference(screen.context).apply {
+            key = PREF_DOMAIN
+            title = "نطاق الموقع"
+            summary = "الحالي: %s (يجب أن يبدأ بـ https://)"
+            setDefaultValue(DEFAULT_DOMAIN)
+            dialogTitle = title
+            setOnPreferenceChangeListener { _, newValue ->
+                val value = (newValue as? String)?.trim()?.trimEnd('/').orEmpty()
+                val ok = value.startsWith("https://") || value.startsWith("http://")
+                if (!ok) {
+                    displayToast("النطاق غير صالح")
+                }
+                ok
+            }
+        }.also(screen::addPreference)
     }
 
     // =============================== Network ==============================
@@ -250,6 +270,9 @@ class EgyDead : Source() {
     )
 
     companion object {
+        private const val PREF_DOMAIN = "domain_override"
+        private const val DEFAULT_DOMAIN = "https://tv11.egydead.live"
+
         private val CATEGORIES = listOf(
             Category("اختر القسم", ""),
             Category("افلام اجنبي", "category/english-movies/"),
