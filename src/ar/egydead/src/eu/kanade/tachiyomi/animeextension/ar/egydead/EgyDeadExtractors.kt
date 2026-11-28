@@ -37,6 +37,9 @@ object EgyDeadExtractors {
         val url = hoster.hosterUrl
         return when {
             "/iframe/" in url -> megamax(client, url, referer, userAgent, json)
+            // The aggregator's data-link now points at /mirror/<id>, a landing page whose
+            // streams prop stays empty; the player and its streams live at /iframe/<id>.
+            "/mirror/" in url -> megamax(client, url.replace("/mirror/", "/iframe/"), referer, userAgent, json)
             else -> fromMirror(client, url, hoster.hosterName, url, userAgent)
         }
     }
