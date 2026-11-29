@@ -6,6 +6,7 @@ import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.HttpServer
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
@@ -53,6 +54,9 @@ class AnimePahe : Source() {
     override val baseUrl = "https://animepahe.ws"
 
     override val supportsLatest = true
+
+    /** The app starts this local server before handing a link to an external player; without one it reports a start failure. */
+    override fun createHttpServer(): HttpServer? = HttpServer()
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         // No user-configurable settings.
