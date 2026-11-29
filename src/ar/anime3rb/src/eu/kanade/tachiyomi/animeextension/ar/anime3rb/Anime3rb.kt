@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.preference.EditTextPreference
@@ -62,7 +63,21 @@ class Anime3rb : Source() {
 
     override val client: OkHttpClient = network.cloudflareClient
 
+    /**
+     * A real Chrome mobile user agent: the device's own WebView agent with the WebView markers
+     * removed, so the site sees a normal browser and the clearance it issues covers every
+     * request the extension makes.
+     */
+    private val browserUserAgent: String by lazy {
+        runCatching {
+            WebSettings.getDefaultUserAgent(context)
+                .replace("; wv", "")
+                .replace(" Version/4.0", "")
+        }.getOrDefault(FALLBACK_USER_AGENT)
+    }
+
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
+        .set("User-Agent", browserUserAgent)
         .add("Referer", "$baseUrl/")
 
     private val isArabic: Boolean
@@ -256,6 +271,7 @@ class Anime3rb : Source() {
                     if (cont.isActive) cont.resume(value)
                 }
                 val pageHost = url.toHttpUrl().host
+                webView.settings.userAgentString = browserUserAgent
                 webView.settings.javaScriptEnabled = true
                 webView.settings.allowFileAccess = false
                 webView.settings.allowContentAccess = false
@@ -518,6 +534,9 @@ class Anime3rb : Source() {
                 "if(!b||b.innerText.length<400)return '';" +
                 "if(!document.querySelector('.search-results')&&document.querySelectorAll('.title-name').length===0)return '';" +
                 "return document.documentElement.outerHTML;})()"
+        private const val FALLBACK_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Chrome/140.0.0.0 Mobile Safari/537.36"
         private const val DEFAULT_DOMAIN = "https://anime3rb.com"
         private const val PREF_DOMAIN = "domain"
         private const val PAGE_SIZE = 20
