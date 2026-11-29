@@ -219,6 +219,73 @@ class Anime3rb : Source() {
     override fun searchAnimeParse(response: Response): AnimesPage =
         parseCatalogue(Jsoup.parse(response.use { it.body.string() }, baseUrl))
 
+    /**
+     * The site's search page sits behind a Cloudflare challenge that the shared client cannot
+     * clear, so a text search is loaded in the app's own browser (a WebView) and the finished
+     * page is parsed with the same catalogue parser. Filter browsing keeps the plain client.
+     */
+    override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
+        if (query.isBlank()) return super.getSearchAnime(page, query, filters)
+
+        val searchUrl = "$baseUrl/search".toHttpUrl().newBuilder()
+            .addQueryParameter("q", query.trim())
+            .addQueryParameter("page", page.toString())
+            .build()
+
+        val html = fetchSearchHtml(searchUrl.toString())
+        if (html.isNullOrBlank()) return super.getSearchAnime(page, query, filters)
+        return parseCatalogue(Jsoup.parse(html, baseUrl))
+    }
+
+    /**
+     * Loads a page in a WebView with the site as referer so the browser check runs normally,
+     * then returns the finished page HTML. Gives up after 30 seconds.
+     */
+    private suspend fun fetchSearchHtml(url: String): String? =
+        suspendCancellableCoroutine { cont ->
+            val handler = Handler(Looper.getMainLooper())
+            handler.post {
+                val webView = WebView(context)
+                var finished = false
+                fun finish(value: String?) {
+                    if (finished) return
+                    finished = true
+                    handler.removeCallbacksAndMessages(null)
+                    webView.stopLoading()
+                    webView.destroy()
+                    if (cont.isActive) cont.resume(value)
+                }
+                val pageHost = url.toHttpUrl().host
+                webView.settings.javaScriptEnabled = true
+                webView.settings.allowFileAccess = false
+                webView.settings.allowContentAccess = false
+                webView.settings.domStorageEnabled = true
+                webView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                        request.isForMainFrame && request.url.host != pageHost
+                }
+                val deadline = SystemClock.uptimeMillis() + 30_000
+                val poll = object : Runnable {
+                    override fun run() {
+                        if (finished) return
+                        webView.evaluateJavascript(SEARCH_HTML_JS) { result ->
+                            val html = runCatching {
+                                json.parseToJsonElement(result).jsonPrimitive.contentOrNull.orEmpty()
+                            }.getOrDefault("")
+                            when {
+                                html.isNotEmpty() -> finish(html)
+                                SystemClock.uptimeMillis() > deadline -> finish(null)
+                                else -> handler.postDelayed(this, 700)
+                            }
+                        }
+                    }
+                }
+                cont.invokeOnCancellation { handler.post { finish(null) } }
+                webView.loadUrl(url, mapOf("Referer" to "$baseUrl/"))
+                handler.postDelayed(poll, 1500)
+            }
+        }
+
     // =============================== Filters ==============================
 
     private class Genre(val slug: String, val arabic: String, val english: String)
@@ -442,6 +509,15 @@ class Anime3rb : Source() {
                 "x.addEventListener('load',function(){" +
                 "if(String(x.__u).indexOf('/sources')>-1&&x.status>=200&&x.status<300){window.__a3rb=x.responseText}});" +
                 "return s.apply(this,arguments)}})();"
+        private const val SEARCH_HTML_JS =
+            "(function(){" +
+                "var t=document.title||'';" +
+                "if(t.indexOf('Just a moment')>=0)return '';" +
+                "if(document.readyState!=='complete')return '';" +
+                "var b=document.body;" +
+                "if(!b||b.innerText.length<400)return '';" +
+                "if(!document.querySelector('.search-results')&&document.querySelectorAll('.title-name').length===0)return '';" +
+                "return document.documentElement.outerHTML;})()"
         private const val DEFAULT_DOMAIN = "https://anime3rb.com"
         private const val PREF_DOMAIN = "domain"
         private const val PAGE_SIZE = 20
