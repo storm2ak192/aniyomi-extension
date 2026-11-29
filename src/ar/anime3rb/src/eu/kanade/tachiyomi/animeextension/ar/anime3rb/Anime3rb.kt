@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -21,7 +22,9 @@ import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
 import extensions.utils.Source
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Headers
@@ -69,11 +72,8 @@ class Anime3rb : Source() {
      * request the extension makes.
      */
     private val browserUserAgent: String by lazy {
-        runCatching {
-            WebSettings.getDefaultUserAgent(context)
-                .replace("; wv", "")
-                .replace(" Version/4.0", "")
-        }.getOrDefault(FALLBACK_USER_AGENT)
+        runCatching { WebSettings.getDefaultUserAgent(context) }
+            .getOrDefault(FALLBACK_USER_AGENT)
     }
 
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
@@ -235,10 +235,16 @@ class Anime3rb : Source() {
         parseCatalogue(Jsoup.parse(response.use { it.body.string() }, baseUrl))
 
     /**
-     * The site's search page sits behind a Cloudflare challenge that the shared client cannot
-     * clear, so a text search is loaded in the app's own browser (a WebView) and the finished
-     * page is parsed with the same catalogue parser. Filter browsing keeps the plain client.
+     * The site protects its search page with a Cloudflare check that the shared client cannot
+     * clear, so a text search is fetched with the clearance cookie the app's own browser (a
+     * WebView) obtains. Everything else keeps the plain client path.
      */
+    @Volatile
+    private var clearance: String? = null
+
+    @Volatile
+    private var plainSearchWorks: Boolean = true
+
     override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
         if (query.isBlank()) return super.getSearchAnime(page, query, filters)
 
@@ -246,20 +252,51 @@ class Anime3rb : Source() {
             .addQueryParameter("q", query.trim())
             .addQueryParameter("page", page.toString())
             .build()
+            .toString()
 
-        val html = fetchSearchHtml(searchUrl.toString())
-        if (html.isNullOrBlank()) return super.getSearchAnime(page, query, filters)
-        return parseCatalogue(Jsoup.parse(html, baseUrl))
+        clearance?.let { cookie ->
+            searchWithClearance(searchUrl, cookie)?.let { return it }
+            clearance = null
+        }
+        if (plainSearchWorks) {
+            searchWithClearance(searchUrl, null)?.let { return it }
+            plainSearchWorks = false
+        }
+
+        val fresh = fetchClearance(searchUrl)
+        if (fresh != null) {
+            clearance = fresh
+            searchWithClearance(searchUrl, fresh)?.let { return it }
+        }
+        return super.getSearchAnime(page, query, filters)
     }
 
+    private suspend fun searchWithClearance(url: String, cookie: String?): AnimesPage? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val requestHeaders = headers.newBuilder()
+                    .apply { if (cookie != null) set("Cookie", cookie) }
+                    .build()
+                client.newCall(GET(url.toHttpUrl(), requestHeaders)).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        null
+                    } else {
+                        parseCatalogue(Jsoup.parse(response.body.string(), baseUrl))
+                    }
+                }
+            }.getOrNull()
+        }
+
     /**
-     * Loads a page in a WebView with the site as referer so the browser check runs normally,
-     * then returns the finished page HTML. Gives up after 30 seconds.
+     * Opens the page in the app's own browser so the site's check runs, and returns the cookies
+     * it sets for the request to reuse. Cookies already stored are dropped first: a clearance
+     * issued for another user agent keeps the check looping. Gives up after 30 seconds.
      */
-    private suspend fun fetchSearchHtml(url: String): String? =
+    private suspend fun fetchClearance(pageUrl: String): String? =
         suspendCancellableCoroutine { cont ->
             val handler = Handler(Looper.getMainLooper())
             handler.post {
+                clearStaleCookies(pageUrl)
                 val webView = WebView(context)
                 var finished = false
                 fun finish(value: String?) {
@@ -270,37 +307,44 @@ class Anime3rb : Source() {
                     webView.destroy()
                     if (cont.isActive) cont.resume(value)
                 }
-                val pageHost = url.toHttpUrl().host
-                webView.settings.userAgentString = browserUserAgent
                 webView.settings.javaScriptEnabled = true
-                webView.settings.allowFileAccess = false
-                webView.settings.allowContentAccess = false
                 webView.settings.domStorageEnabled = true
-                webView.webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                        request.isForMainFrame && request.url.host != pageHost
-                }
+                webView.settings.userAgentString = browserUserAgent
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.setAcceptCookie(true)
+                cookieManager.setAcceptThirdPartyCookies(webView, true)
                 val deadline = SystemClock.uptimeMillis() + 30_000
                 val poll = object : Runnable {
                     override fun run() {
                         if (finished) return
-                        webView.evaluateJavascript(SEARCH_HTML_JS) { result ->
-                            val html = runCatching {
-                                json.parseToJsonElement(result).jsonPrimitive.contentOrNull.orEmpty()
-                            }.getOrDefault("")
-                            when {
-                                html.isNotEmpty() -> finish(html)
-                                SystemClock.uptimeMillis() > deadline -> finish(null)
-                                else -> handler.postDelayed(this, 700)
-                            }
+                        val cookies = cookieManager.getCookie(pageUrl)
+                        when {
+                            cookies != null && cookies.contains("cf_clearance=") -> finish(cookies)
+                            SystemClock.uptimeMillis() > deadline -> finish(null)
+                            else -> handler.postDelayed(this, 500)
                         }
                     }
                 }
                 cont.invokeOnCancellation { handler.post { finish(null) } }
-                webView.loadUrl(url, mapOf("Referer" to "$baseUrl/"))
-                handler.postDelayed(poll, 1500)
+                webView.loadUrl(pageUrl)
+                handler.postDelayed(poll, 800)
             }
         }
+
+    private fun clearStaleCookies(pageUrl: String) {
+        val domain = pageUrl.toHttpUrlOrNull()?.host ?: return
+        val cookieManager = CookieManager.getInstance()
+        listOf("https://$domain", "https://www.$domain").forEach { url ->
+            cookieManager.getCookie(url)?.split(";")?.forEach { cookieStr ->
+                val name = cookieStr.substringBefore("=").trim()
+                if (name.isNotEmpty()) {
+                    cookieManager.setCookie(url, "$name=; Max-Age=0; path=/")
+                    cookieManager.setCookie(url, "$name=; Max-Age=0; path=/; domain=.$domain")
+                }
+            }
+        }
+        cookieManager.flush()
+    }
 
     // =============================== Filters ==============================
 
@@ -525,15 +569,6 @@ class Anime3rb : Source() {
                 "x.addEventListener('load',function(){" +
                 "if(String(x.__u).indexOf('/sources')>-1&&x.status>=200&&x.status<300){window.__a3rb=x.responseText}});" +
                 "return s.apply(this,arguments)}})();"
-        private const val SEARCH_HTML_JS =
-            "(function(){" +
-                "var t=document.title||'';" +
-                "if(t.indexOf('Just a moment')>=0)return '';" +
-                "if(document.readyState!=='complete')return '';" +
-                "var b=document.body;" +
-                "if(!b||b.innerText.length<400)return '';" +
-                "if(!document.querySelector('.search-results')&&document.querySelectorAll('.title-name').length===0)return '';" +
-                "return document.documentElement.outerHTML;})()"
         private const val FALLBACK_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/140.0.0.0 Mobile Safari/537.36"
