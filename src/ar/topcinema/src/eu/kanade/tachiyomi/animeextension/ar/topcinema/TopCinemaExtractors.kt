@@ -44,7 +44,7 @@ object TopCinemaExtractors {
                     // resolution. Other hosts publish no per-server quality.
                     val quality = RESOLUTION_RE.find(url)?.groupValues?.get(2)?.let { "${it}p" }
                     val label = quality?.let { "${hoster.hosterName} $it" } ?: hoster.hosterName
-                    packed(client, url, label, userAgent)
+                    packed(client, url, label, userAgent, referer)
                 }
             }
         } catch (e: CancellationException) {
@@ -92,31 +92,78 @@ object TopCinemaExtractors {
 
     // vidtube / okstream / updown / byse / firestream / lulustream:
     // the embed page carries a packed script that decodes to file/label entries,
-    // or sometimes a plain sources list.
+    // or sometimes a plain sources list. Embed hosts refuse to serve a page whose
+    // Referer is not TopCinema ("embed restricted for this domain"), so the page is
+    // fetched with the site referer; the stream itself uses the embed host as referer.
     private suspend fun packed(
         client: OkHttpClient,
         url: String,
         label: String,
         userAgent: String,
+        siteReferer: String,
     ): List<Video> {
         val host = "https://" + url.toHttpUrl().host
-        val html = fetch(client, url, userAgent, host) ?: return emptyList()
+        val html = fetch(client, url, userAgent, siteReferer) ?: return emptyList()
         val unpacked = unpackFirst(html)?.replace("\\/", "/") ?: html.replace("\\/", "/")
+        val streamHeaders = pageHeaders(userAgent, "$host/")
 
         val files = FILE_ENTRY.findAll(unpacked).map { it.groupValues[1] }.toList()
+            .filter { ".vtt" !in it && ".srt" !in it && !it.contains(".jpg") }
         val labels = LABEL_ENTRY.findAll(unpacked).map { it.groupValues[1] }.toList()
         if (files.isNotEmpty()) {
-            return files.mapIndexedNotNull { index, fileUrl ->
+            val out = mutableListOf<Video>()
+            files.forEachIndexed { index, fileUrl ->
                 val quality = labels.getOrNull(index)?.trim().orEmpty()
                 val name = listOf(label, quality).filter { it.isNotBlank() }.joinToString(" ")
-                Video(fileUrl, name.ifBlank { host }, headers = pageHeaders(userAgent, "$host/"))
-            }.distinctBy { it.videoUrl }
+                if (".m3u8" in fileUrl) {
+                    out += hlsVariants(client, fileUrl, name.ifBlank { host }, streamHeaders, userAgent)
+                } else {
+                    out += Video(fileUrl, name.ifBlank { host }, headers = streamHeaders)
+                }
+            }
+            return out.distinctBy { it.videoUrl }
         }
 
         val stream = STREAM.find(unpacked)?.value
             ?: PROTO_STREAM.find(unpacked)?.value?.let { "https:$it" }
             ?: return emptyList()
-        return listOf(Video(stream, label.ifBlank { host }, headers = pageHeaders(userAgent, "$host/")))
+        return if (".m3u8" in stream) {
+            hlsVariants(client, stream, label.ifBlank { host }, streamHeaders, userAgent)
+        } else {
+            listOf(Video(stream, label.ifBlank { host }, headers = streamHeaders))
+        }
+    }
+
+    // Expands an HLS master playlist into one entry per quality (by height). A plain media
+    // playlist, or a master that cannot be read, is returned as a single entry.
+    private suspend fun hlsVariants(
+        client: OkHttpClient,
+        masterUrl: String,
+        label: String,
+        headers: Headers,
+        userAgent: String,
+    ): List<Video> {
+        val single = listOf(Video(masterUrl, label, headers = headers))
+        val text = try {
+            client.get(masterUrl.toHttpUrl(), headers).body.string()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return single
+        }
+        if (!text.contains("#EXT-X-STREAM-INF")) return single
+        val lines = text.lines()
+        val out = mutableListOf<Video>()
+        for (i in lines.indices) {
+            val line = lines[i]
+            if (!line.startsWith("#EXT-X-STREAM-INF")) continue
+            val next = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim() ?: continue
+            val height = Regex("""RESOLUTION=\d+x(\d+)""").find(line)?.groupValues?.get(1)?.toIntOrNull()
+            val abs = masterUrl.toHttpUrl().resolve(next)?.toString() ?: continue
+            val name = if (height != null) "$label ${height}p" else label
+            out += Video(abs, name, resolution = height, headers = headers)
+        }
+        return out.distinctBy { it.videoUrl }.sortedByDescending { it.resolution ?: 0 }.ifEmpty { single }
     }
 
     // -<width>x<height> suffix in embed URLs (updown).
@@ -125,7 +172,13 @@ object TopCinemaExtractors {
     // Protocol-relative stream URLs (e.g. mixdrop's wurl).
     private val PROTO_STREAM = Regex("""(//[^"'\s\\]+?\.(?:m3u8|mp4)[^"'\s\\]*)""")
 
-    private val STREAMTAPE_PARTS = Regex(
+    // The real link is assembled in script: '//host/get_vide' + ('xcdo?id=...').substring(2).substring(1).
+    // The visible #robotlink div is a decoy with a wrong token.
+    private val STREAMTAPE_JS = Regex(
+        """getElementById\('robotlink'\)\.innerHTML\s*=\s*'(//[^']*)'\s*\+\s*\('([^']*)'\)((?:\.substring\(\d+\))*)""",
+    )
+
+    private val STREAMTAPE_OLD = Regex(
         """"(//[^"]*?get_video\?[^"]*?)"\s*\+\s*'([^']*)'""",
     )
 
@@ -137,13 +190,22 @@ object TopCinemaExtractors {
     ): List<Video> {
         val host = "https://" + url.toHttpUrl().host
         val html = fetch(client, url, userAgent, host) ?: return emptyList()
-        val match = STREAMTAPE_PARTS.find(html) ?: return emptyList()
-        val stream = "https:" + match.groupValues[1] + match.groupValues[2]
+        val js = STREAMTAPE_JS.findAll(html).lastOrNull()
+        val stream = if (js != null) {
+            var tail = js.groupValues[2]
+            Regex("""\.substring\((\d+)\)""").findAll(js.groupValues[3]).forEach { m ->
+                tail = tail.drop(m.groupValues[1].toInt())
+            }
+            "https:" + js.groupValues[1] + tail
+        } else {
+            val match = STREAMTAPE_OLD.find(html) ?: return emptyList()
+            "https:" + match.groupValues[1] + match.groupValues[2]
+        }
         return listOf(Video(stream, label.ifBlank { "streamtape" }, headers = pageHeaders(userAgent, "$host/")))
     }
 
     private val DOOD_REGEX = Regex(
-        """do*d(?:stream)?\.(?:com?|watch|to|s[ho]|cx|la|w[sf]|pm|re|yt|stream)|ds2play|dood\.""",
+        """do*d(?:stream)?\.(?:com?|watch|to|s[ho]|cx|la|w[sf]|pm|re|yt|stream)|ds2play|dood\.|d0o0d|playmogo|doodstream""",
     )
 
     private val PASS_MD5 = Regex("""(/pass_md5/[^'"<>]+)""")
