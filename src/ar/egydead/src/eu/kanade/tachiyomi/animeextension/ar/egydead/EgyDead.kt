@@ -89,6 +89,26 @@ class EgyDead : Source() {
         null
     }
 
+    // Like getDoc but reports why a page failed (network error, HTTP error or an unsolved
+    // Cloudflare challenge) instead of silently returning an empty list.
+    private suspend fun getDocStrict(url: String, referer: String? = "$baseUrl/"): Document {
+        val doc = try {
+            val response = client.get(url.toHttpUrl(), headers(referer))
+            if (!response.isSuccessful) {
+                throw Exception("EgyDead: the site answered HTTP ${response.code} (Cloudflare check or blocked). Open the source in WebView once, or set the site domain in the extension settings.")
+            }
+            Jsoup.parse(response.body.string(), url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw if (e.message?.startsWith("EgyDead:") == true) e else Exception("EgyDead: could not load the site (${e.message ?: e.javaClass.simpleName})")
+        }
+        if (doc.title().contains("Just a moment", ignoreCase = true)) {
+            throw Exception("EgyDead: Cloudflare check not solved. Open the source in WebView once and try again.")
+        }
+        return doc
+    }
+
     private fun abs(path: String): String = if (path.startsWith("http")) path else baseUrl + "/" + path.trimStart('/')
 
     private fun pathOf(href: String): String = "/" + href.substringAfter("://").substringAfter("/")
@@ -114,25 +134,25 @@ class EgyDead : Source() {
     }
 
     override suspend fun getPopularAnime(page: Int): AnimesPage {
-        val doc = getDoc(baseUrl) ?: return AnimesPage(emptyList(), false)
+        val doc = getDocStrict(baseUrl)
         return doc.toAnimesPage("div.pin-posts-list li.movieItem")
     }
 
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
-        val doc = getDoc("$baseUrl/?page=$page/") ?: return AnimesPage(emptyList(), false)
+        val doc = getDocStrict("$baseUrl/?page=$page/")
         return doc.toAnimesPage("section.main-section li.movieItem")
     }
 
     override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
         if (query.isNotBlank()) {
-            val doc = getDoc("$baseUrl/page/$page/?s=$query") ?: return AnimesPage(emptyList(), false)
+            val doc = getDocStrict("$baseUrl/page/$page/?s=$query")
             return doc.toAnimesPage("li.movieItem")
         }
         val category = filters.filterIsInstance<CategoryFilter>().firstOrNull()
             ?.takeIf { it.state > 0 }
             ?.let { CATEGORIES[it.state].path }
         if (category == null) return getLatestUpdates(page)
-        val doc = getDoc("$baseUrl/$category?page=$page/") ?: return AnimesPage(emptyList(), false)
+        val doc = getDocStrict("$baseUrl/$category?page=$page/")
         return doc.toAnimesPage("li.movieItem")
     }
 
@@ -181,9 +201,11 @@ class EgyDead : Source() {
             "/episode/" in url -> {
                 // Episode page: jump to its season page from the breadcrumbs.
                 val doc = getDoc(url)
-                val season = doc?.selectFirst("a[href*='/season/']")?.let {
-                    it.absUrl("href").ifBlank { it.attr("href") }
-                }
+                // The breadcrumb also has a bare ".../season/" category link; only a link
+                // with a slug after /season/ is the real season page.
+                val season = doc?.select("a[href*='/season/']").orEmpty()
+                    .map { it.absUrl("href").ifBlank { it.attr("href") } }
+                    .firstOrNull { it.substringAfter("/season/").trim('/').isNotEmpty() }
                 if (season != null) {
                     episodesFromSeason(season)
                 } else {
