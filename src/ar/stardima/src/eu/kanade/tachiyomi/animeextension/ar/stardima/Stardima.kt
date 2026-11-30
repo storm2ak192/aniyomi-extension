@@ -187,7 +187,8 @@ class Stardima : Source() {
             "?query=" + URLEncoder.encode(query, "UTF-8").replace("+", "%20") +
             "&page=" + page
         val root = getJson(url, abs("/"))?.jsonObject ?: return null
-        val items = (root["videos"] as? JsonArray).orEmpty().mapNotNull { el ->
+        val videos: List<kotlinx.serialization.json.JsonElement> = root["videos"]?.jsonArray ?: emptyList()
+        val items = videos.mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
             val href = obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val path = "/" + href.substringAfter("://").substringAfter("/")
@@ -210,7 +211,7 @@ class Stardima : Source() {
     private suspend fun searchAll(query: String, page: Int): AnimesPage {
         val primary = searchPage(query, page)
         val collected = mutableListOf<SAnime>()
-        primary?.items?.let(collected::addAll)
+        primary?.items?.forEach { collected.add(it) }
 
         // The site compares raw characters against the stored title, so a title that carries a
         // diacritic (الحبّار) is missed by the same word without it (الحبار), and hamza forms
@@ -227,7 +228,7 @@ class Stardima : Source() {
                             if (hits.isNotEmpty()) break
                         }
                     }
-                    collected += hits.take(MAX_TOKEN_RESULTS)
+                    collected.addAll(hits.take(MAX_TOKEN_RESULTS))
                 }
             }
         }
@@ -243,19 +244,24 @@ class Stardima : Source() {
         .sortedByDescending { it.length }
         .take(3)
 
-    private fun normalizeTitle(value: String): String = buildString {
-        value.forEach { c ->
+    private fun normalizeTitle(value: String): String {
+        val out = StringBuilder()
+        for (c in value) {
+            val code = c.code
+            if (code in 0x064B..0x0652 || code == 0x0640 || code == 0x0653 || code == 0x0654 || code == 0x0655) {
+                continue
+            }
             when (c) {
-                in '\u064B'..'\u0652', '\u0640', '\u0653', '\u0654', '\u0655' -> Unit
-                '\u0623', '\u0625', '\u0622', '\u0671' -> append('\u0627')
-                '\u0629' -> append('\u0647')
-                '\u0649' -> append('\u064A')
-                '\u0624' -> append('\u0648')
-                '\u0626' -> append('\u064A')
-                else -> append(c.lowercaseChar())
+                '\u0623', '\u0625', '\u0622', '\u0671' -> out.append('\u0627')
+                '\u0629' -> out.append('\u0647')
+                '\u0649' -> out.append('\u064A')
+                '\u0624' -> out.append('\u0648')
+                '\u0626' -> out.append('\u064A')
+                else -> out.append(c.lowercaseChar())
             }
         }
-    }.replace(Regex("\\s+"), " ").trim()
+        return out.toString().replace(Regex("\\s+"), " ").trim()
+    }
 
     /** 0 = the title is the query, 1 = starts with it, 2 = contains it, 3+ = only words match, 5 = no match. */
     private fun titleScore(title: String, query: String): Int {
