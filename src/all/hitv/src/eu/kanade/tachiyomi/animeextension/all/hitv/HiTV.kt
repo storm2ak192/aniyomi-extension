@@ -15,7 +15,6 @@ import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import extensions.utils.Source
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -31,6 +30,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -130,7 +133,7 @@ class HiTV : Source() {
         return groups.entries.joinToString("") { it.value.joinToString("") }
     }
 
-    private fun signedHeaders(params: Map<String, Any?>, token: String?): Headers {
+    private fun signedHeaders(params: Map<String, Any?>, token: String?, lang: String): Headers {
         val chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
         val rnd = SecureRandom()
         val key = (1..16).map { chars[rnd.nextInt(62)] }.joinToString("")
@@ -149,7 +152,7 @@ class HiTV : Source() {
             .add("currentTime", time)
             .add("sign", sign)
             .add("aesKey", aesKey)
-            .add("lang", preferences.getString(PREF_LANG, DEFAULT_LANG) ?: DEFAULT_LANG)
+            .add("lang", lang)
             .add("clientType", "H5")
             .add("versionCode", VERSION_CODE)
             .add("deviceid", deviceId)
@@ -166,10 +169,15 @@ class HiTV : Source() {
     }
 
     /** One signed call. The server sometimes answers "Request parameter error." for a valid request, so that one is retried. */
-    private fun api(method: String, path: String, params: Map<String, Any?>, token: String?): JsonObject {
+    private val hv_fast by lazy { client.newBuilder().callTimeout(20, TimeUnit.SECONDS).build() }
+
+    private val hv_prefLang: String
+        get() = preferences.getString(PREF_LANG, DEFAULT_LANG) ?: DEFAULT_LANG
+
+    private fun api(method: String, path: String, params: Map<String, Any?>, token: String?, lang: String = hv_prefLang): JsonObject {
         var last = ""
         repeat(6) {
-            val headers = signedHeaders(params, token)
+            val headers = signedHeaders(params, token, lang)
             val req = if (method == "GET") {
                 val url = (baseUrl + path).toHttpUrl().newBuilder().apply {
                     params.forEach { (k, v) -> if (v != null) addQueryParameter(k, v.toString()) }
@@ -186,7 +194,7 @@ class HiTV : Source() {
                 ).toString().toRequestBody("application/json".toMediaType())
                 Request.Builder().url(baseUrl + path).headers(headers).post(body).build()
             }
-            val text = client.newCall(req).execute().use { it.body.string() }
+            val text = hv_fast.newCall(req).execute().use { it.body.string() }
             val obj = try {
                 Json.parseToJsonElement(text).jsonObject
             } catch (e: Exception) {
@@ -238,15 +246,15 @@ class HiTV : Source() {
     }
 
     /** Signed call with the user's token. On an auth failure: re-login once if credentials exist, else say the token expired. */
-    private fun authed(method: String, path: String, params: Map<String, Any?>): JsonObject {
-        val res = api(method, path, params, currentToken())
+    private fun authed(method: String, path: String, params: Map<String, Any?>, lang: String = hv_prefLang): JsonObject {
+        val res = api(method, path, params, currentToken(), lang)
         if (!isAuthFailure(res)) return res
         val pasted = preferences.getString(PREF_TOKEN, "").orEmpty().trim()
         if (pasted.isNotEmpty()) {
             throw Exception("HiTV: the pasted token was rejected or has expired. Paste a new one or clear it and use email/password.")
         }
         preferences.edit().remove(PREF_CACHED_TOKEN).apply()
-        return api(method, path, params, login())
+        return api(method, path, params, login(), lang)
     }
 
     // ============================== Listings ==============================
@@ -279,13 +287,43 @@ class HiTV : Source() {
         )
     }
 
-    private fun fetch(keyword: String, size: Int): List<Meta> {
+    private val hv_titles = ConcurrentHashMap<String, String>()
+    private val hv_searchCache = ConcurrentHashMap<String, Pair<Long, List<Meta>>>()
+    private val hv_workers = Executors.newFixedThreadPool(10) { r -> Thread(r).apply { isDaemon = true } }
+
+    /** Runs the jobs at the same time; a job that fails gives null. */
+    private fun <T> hv_par(jobs: List<() -> T>): List<T?> {
+        val fs = jobs.map { j -> hv_workers.submit(Callable { try { j() } catch (e: Exception) { null } }) }
+        return fs.map { f -> try { f.get(30, TimeUnit.SECONDS) } catch (e: Exception) { null } }
+    }
+
+    private fun fetch(keyword: String, size: Int, lang: String = hv_prefLang): List<Meta> {
+        val key = "$lang|$size|$keyword"
+        hv_searchCache[key]?.let { (t, l) -> if (System.currentTimeMillis() - t < 5 * 60 * 1000) return l }
         val res = authed(
             "POST",
             "/cms/v2/h5/search/searchWithKeyWord",
             mapOf("searchKeyWord" to keyword, "size" to size, "sort" to "", "searchType" to ""),
+            lang,
         )
-        return (res["data"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::toMeta) }
+        val out = (res["data"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::toMeta) }
+        out.forEach { hv_titles["${it.anime.url}|$lang"] = it.anime.title }
+        if (out.isNotEmpty()) hv_searchCache[key] = System.currentTimeMillis() to out
+        return out
+    }
+
+    private val hv_detailCache = ConcurrentHashMap<String, Pair<Long, JsonObject>>()
+
+    private fun hv_detailOf(url: String, lang: String = hv_prefLang): JsonObject {
+        val key = "$url|$lang"
+        hv_detailCache[key]?.let { (t, d) -> if (System.currentTimeMillis() - t < 5 * 60 * 1000) return d }
+        val (cat, id) = url.split("/").let { (it.getOrNull(0) ?: "0") to (it.getOrNull(1) ?: "") }
+        val res = authed("GET", "/cms/web/movieDrama/get", mapOf("category" to cat, "id" to id), lang)
+        val d = res["data"] as? JsonObject
+            ?: throw Exception("HiTV: title not found (${res["msg"]?.jsonPrimitive?.contentOrNull.orEmpty()})")
+        d.str("name")?.let { hv_titles["$url|$lang"] = it }
+        hv_detailCache[key] = System.currentTimeMillis() to d
+        return d
     }
 
     private var poolCache: Pair<Long, List<Meta>>? = null
@@ -294,14 +332,7 @@ class HiTV : Source() {
     private fun pool(): List<Meta> {
         poolCache?.let { (t, l) -> if (System.currentTimeMillis() - t < 10 * 60 * 1000) return l }
         val seen = LinkedHashMap<String, Meta>()
-        for (k in POOL_KEYWORDS) {
-            try {
-                fetch(k, 100).forEach { seen.putIfAbsent(it.anime.url, it) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
-        }
+        hv_par(POOL_KEYWORDS.map { k -> { fetch(k, 100) } }).forEach { l -> l?.forEach { seen.putIfAbsent(it.anime.url, it) } }
         if (seen.isEmpty()) throw Exception("HiTV: could not load titles. Check your connection and try again.")
         return seen.values.toList().also { poolCache = System.currentTimeMillis() to it }
     }
@@ -351,15 +382,27 @@ class HiTV : Source() {
      * the key words alone and shortened words, then ranks everything by how close the title is to what was typed.
      * If still nothing is close, it looks for near spellings in the cached title pool.
      */
+    private fun hv_seasonless(t: String) = t
+        .replace(Regex("(?i)\\b(season|s)\\s*\\d+.*$"), "")
+        .replace(Regex("الموسم.*$"), "")
+        .replace(Regex("\\s+\\d+$"), "")
+        .trim()
+
     private fun smartSearch(query: String): List<Meta> {
         val raw = query.trim()
         val nq = norm(raw)
         val tokens = nq.split(" ").filter { it.isNotEmpty() }
         val sig = tokens.filter { it !in STOP_WORDS && it.length > 1 }.ifEmpty { tokens }
         val seen = LinkedHashMap<String, Meta>()
-        fetch(raw, 100).forEach { seen.putIfAbsent(it.anime.url, it) }
+        fun add(l: List<Meta>?) = l?.forEach { seen.putIfAbsent(it.anime.url, it) }
+        fun score(m: Meta) = LANGS.maxOf { l ->
+            hv_titles["${m.anime.url}|$l"]?.let { relevance(it, nq, sig) } ?: 0
+        }
 
-        fun good() = seen.values.count { relevance(it.anime.title, nq, sig) >= 40 }
+        // Both languages at once, so the same words find the same titles however they are typed.
+        hv_par(LANGS.map { l -> { fetch(raw, 100, l) } }).forEach(::add)
+
+        fun good() = seen.values.count { score(it) >= 40 }
         if (good() < 5) {
             val variants = LinkedHashSet<String>()
             variants += nq
@@ -371,16 +414,8 @@ class HiTV : Source() {
                 if (w.length >= 6) variants += w.take(w.length - 2)
             }
             variants.remove(raw)
-            for (v in variants.take(7)) {
-                if (v.length < 2) continue
-                try {
-                    fetch(v, 100).forEach { seen.putIfAbsent(it.anime.url, it) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                }
-                if (good() >= 10) break
-            }
+            val jobs = variants.filter { it.length >= 2 }.take(6).flatMap { v -> LANGS.map { l -> { fetch(v, 100, l) } } }
+            hv_par(jobs).forEach(::add)
         }
         if (good() == 0) {
             val near = pool().filter { m ->
@@ -390,12 +425,34 @@ class HiTV : Source() {
             }
             near.forEach { seen.putIfAbsent(it.anime.url, it) }
         }
+
+        // Alias expansion: take the best hits, learn their names in the other language, and search those names too.
+        val top = seen.values.sortedByDescending { score(it) }.filter { score(it) >= 40 }.take(3)
+        if (top.isNotEmpty()) {
+            val names = hv_par(
+                top.flatMap { m -> LANGS.map { l -> { l to (hv_titles["${m.anime.url}|$l"] ?: hv_detailOf(m.anime.url, l).str("name").orEmpty()) } } },
+            ).filterNotNull().filter { it.second.isNotBlank() }
+            val asked = LinkedHashSet<Pair<String, String>>()
+            names.forEach { (l, n) ->
+                val base = hv_seasonless(n)
+                if (base.length >= 2) LANGS.forEach { l2 -> if (norm(base) != nq || l2 != l) asked += l2 to base }
+            }
+            hv_par(asked.take(8).map { (l, n) -> { fetch(n, 100, l) } }).forEach(::add)
+        }
+
+        // One consistent title language: the Titles-language setting.
+        val lang = hv_prefLang
+        val missing = seen.values.filter { hv_titles["${it.anime.url}|$lang"] == null }
+            .sortedByDescending { score(it) }.take(24)
+        if (missing.isNotEmpty()) hv_par(missing.map { m -> { hv_detailOf(m.anime.url, lang) } })
+        seen.values.forEach { m -> hv_titles["${m.anime.url}|$lang"]?.let { m.anime.title = it } }
+
         val order = seen.values.toList()
         val ranked = order.withIndex()
-            .sortedWith(compareByDescending<IndexedValue<Meta>> { relevance(it.value.anime.title, nq, sig) }.thenBy { it.index })
+            .sortedWith(compareByDescending<IndexedValue<Meta>> { score(it.value) }.thenBy { it.index })
             .map { it.value }
         if (ranked.isEmpty()) {
-            throw Exception("HiTV: nothing found for \"$raw\" (also tried spacing, partial words and near spellings). HiTV's catalog may not have it; try another spelling or title.")
+            throw Exception("HiTV: nothing found for \"$raw\" (also tried both languages, spacing, partial words and near spellings). HiTV's catalog may not have it; try another spelling or title.")
         }
         return ranked
     }
@@ -468,12 +525,17 @@ class HiTV : Source() {
     override suspend fun getPopularAnime(page: Int): AnimesPage {
         val res = authed("GET", "/cms/h5/popular/list", mapOf("page" to page, "size" to PAGE))
         val names = (res["data"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.str("name") }
+        val found = hv_par(
+            names.map { n ->
+                {
+                    val r = authed("POST", "/cms/v2/h5/search/searchWithKeyWord", mapOf("searchKeyWord" to n, "size" to 5, "sort" to "", "searchType" to ""))
+                    val items = (r["data"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::toAnime) }
+                    items.firstOrNull { it.title.equals(n, true) } ?: items.firstOrNull()
+                }
+            },
+        )
         val out = mutableListOf<SAnime>()
-        for (n in names) {
-            val r = authed("POST", "/cms/v2/h5/search/searchWithKeyWord", mapOf("searchKeyWord" to n, "size" to 5, "sort" to "", "searchType" to ""))
-            val items = (r["data"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::toAnime) }
-            (items.firstOrNull { it.title.equals(n, true) } ?: items.firstOrNull())?.let { a -> if (out.none { it.url == a.url }) out += a }
-        }
+        found.filterNotNull().forEach { a -> if (out.none { it.url == a.url }) out += a }
         return AnimesPage(out, names.size >= PAGE)
     }
 
@@ -488,12 +550,7 @@ class HiTV : Source() {
 
     // ============================== Details ===============================
 
-    private fun detail(anime: SAnime): JsonObject {
-        val (cat, id) = anime.url.split("/").let { (it.getOrNull(0) ?: "0") to (it.getOrNull(1) ?: "") }
-        val res = authed("GET", "/cms/web/movieDrama/get", mapOf("category" to cat, "id" to id))
-        return res["data"] as? JsonObject
-            ?: throw Exception("HiTV: title not found (${res["msg"]?.jsonPrimitive?.contentOrNull.orEmpty()})")
-    }
+    private fun detail(anime: SAnime): JsonObject = hv_detailOf(anime.url)
 
     override suspend fun getAnimeDetails(anime: SAnime): SAnime {
         val d = detail(anime)
@@ -578,6 +635,7 @@ class HiTV : Source() {
 }
 
 private const val PAGE = 20
+private val LANGS = listOf("ar", "en")
 private val STOP_WORDS = setOf("the", "a", "an", "of", "and", "in", "on", "to", "for", "is", "my", "me")
 private val POOL_KEYWORDS = listOf("a", "e", "i", "o", "u", "s", "t", "n", "love", "the")
 private val GENRES = arrayOf(
