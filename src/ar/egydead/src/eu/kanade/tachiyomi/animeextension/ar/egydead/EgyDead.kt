@@ -36,7 +36,14 @@ import org.jsoup.nodes.Document
 class EgyDead : Source() {
 
     // The device's real WebView UA, so any solved cf_clearance is accepted.
-    private val userAgent: String by lazy { WebSettings.getDefaultUserAgent(context) }
+    // Chrome-style mobile UA built from the phone's WebView version: the stock WebView UA carries
+    // "; wv" and "Version/4.0", which Cloudflare's challenge treats as an embedded browser.
+    private val userAgent: String by lazy {
+        val raw = try { WebSettings.getDefaultUserAgent(context) } catch (_: Throwable) { "" }
+        val android = Regex("Android (\\d+(?:\\.\\d+)*)").find(raw)?.groupValues?.get(1) ?: "10"
+        val chrome = Regex("Chrome/(\\d+)\\.").find(raw)?.groupValues?.get(1) ?: "158"
+        "Mozilla/5.0 (Linux; Android $android; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chrome.0.0.0 Mobile Safari/537.36"
+    }
 
     override val name = "EgyDead"
 
