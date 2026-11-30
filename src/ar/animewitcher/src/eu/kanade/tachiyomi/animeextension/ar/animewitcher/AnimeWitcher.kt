@@ -370,6 +370,34 @@ class AnimeWitcher : Source() {
         return fields
     }
 
+    // A marker that no longer exists in a page must never hand back the whole page. It used to:
+    // substringAfter() returns the full string when the marker is missing, so a server page that
+    // changed put an entire HTML document into the video url. That bloat rides along inside the
+    // hoster list the player receives, and a list big enough makes the app die with
+    // TransactionTooLargeException, which is what picking a server in the chooser could do.
+    // Anything that is not a short link is treated as "not found" now.
+    private fun String.betweenMarkers(start: String?, end: String?): String? {
+        if (start == null || end == null) return null
+        val from = indexOf(start)
+        if (from < 0) return null
+        val afterStart = from + start.length
+        val to = indexOf(end, afterStart)
+        if (to < 0) return null
+        return substring(afterStart, to)
+    }
+
+    private fun String?.asUrlPart(maxLength: Int = 512): String? {
+        val value = this
+            ?.trim()
+            ?.replace("\">", "")
+            ?.removePrefix("amp;")
+            ?.trim()
+            ?: return null
+        if (value.isEmpty() || value.length > maxLength) return null
+        if (value.any { it == '<' || it == '>' || it == ' ' || it == '\n' || it == '\r' }) return null
+        return value
+    }
+
     private suspend fun resolveServer(name: String, link: String, originalLink: String?): String? {
         val words = serverWords(name)
         val w1 = words?.str("word1")
@@ -436,10 +464,11 @@ class AnimeWitcher : Source() {
                 if (w1 == null || w2 == null || w3 == null || w4 == null) return null
                 val res1 = pageBody(link)
                 if (res1.isBlank()) return null
-                val part1 = res1.substringAfter(w1).substringBefore(w2).replace("\">", "").trim()
+                val part1 = res1.betweenMarkers(w1, w2).asUrlPart() ?: return null
                 val res2 = pageBody("https://vidtube.one$part1")
                 if (res2.isBlank()) return null
-                "https://" + res2.substringAfter(w3).substringBefore(w4)
+                val direct = res2.betweenMarkers(w3, w4).asUrlPart() ?: return null
+                "https://$direct"
             }
 
             "AR" -> try {
@@ -460,12 +489,8 @@ class AnimeWitcher : Source() {
                 if (w1 == null || w2 == null) return null
                 val res = pageBody(link)
                 if (res.isBlank()) return null
-                val extracted = res.substringAfter(w1).substringBefore(w2).replace("amp;", "")
-                when {
-                    extracted.startsWith("http") -> extracted
-                    extracted.isBlank() -> null
-                    else -> "https://$extracted"
-                }
+                val extracted = res.betweenMarkers(w1, w2).asUrlPart() ?: return null
+                if (extracted.startsWith("http")) extracted else "https://$extracted"
             }
         }
     }
@@ -502,3 +527,4 @@ class AnimeWitcher : Source() {
 
 private const val DEFAULT_DOMAIN = "https://animewitcher.com"
 private const val PREF_DOMAIN = "domain"
+
