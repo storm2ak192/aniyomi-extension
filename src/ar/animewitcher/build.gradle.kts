@@ -6,7 +6,7 @@ plugins {
 
 extension {
     name = "AnimeWitcher"
-    versionCode = 10
+    versionCode = 11
     contentWarning = ContentWarning.SAFE
 }
 
