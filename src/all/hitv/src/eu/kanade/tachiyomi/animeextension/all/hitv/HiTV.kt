@@ -611,8 +611,15 @@ class HiTV : Source() {
             val subs = (data["subtitlingList"] as? JsonArray).orEmpty().mapNotNull { s ->
                 val o = s as? JsonObject ?: return@mapNotNull null
                 val u = o.str("subtitlingUrl") ?: return@mapNotNull null
-                Track(u, o.str("language") ?: o.str("languageAbbr") ?: "sub")
-            }
+                val abbr = o.str("languageAbbr").orEmpty().lowercase()
+                val name = o.str("language").orEmpty().lowercase()
+                val rank = when {
+                    abbr == "ar" || abbr.startsWith("ar-") || abbr == "ara" || name.contains("arab") || name.contains("عرب") -> 0
+                    abbr == "en" || abbr.startsWith("en-") || abbr == "eng" || name.contains("english") -> 1
+                    else -> return@mapNotNull null
+                }
+                rank to Track(u, o.str("language") ?: o.str("languageAbbr") ?: "sub")
+            }.sortedBy { it.first }.map { it.second }
             val label = data["definitionList"]?.jsonArray?.mapNotNull { it as? JsonObject }
                 ?.firstOrNull { it.str("code") == def }?.str("description") ?: def
             val height = label.filter { it.isDigit() }.toIntOrNull()
