@@ -164,7 +164,17 @@ internal object StardimaExtractors {
 
     // ------------------------------------------------------------------ pages
 
-    private suspend fun fetch(
+    // One quick retry: the embed hosts sit behind rotating mirrors and the first request sometimes fails.
+    private suspend fun fetch(client: OkHttpClient, url: String, headers: Headers): Page? {
+        repeat(2) { attempt ->
+            val page = fetchOnce(client, url, headers)
+            if (page != null) return page
+            if (attempt == 0) kotlinx.coroutines.delay(400)
+        }
+        return null
+    }
+
+    private suspend fun fetchOnce(
         client: OkHttpClient,
         url: String,
         headers: Headers,
