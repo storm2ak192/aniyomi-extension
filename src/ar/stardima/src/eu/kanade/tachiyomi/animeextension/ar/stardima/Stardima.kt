@@ -174,11 +174,103 @@ class Stardima : Source() {
             val section = filters.filterIsInstance<SectionFilter>().firstOrNull()?.state ?: 0
             return browse(if (section == 1) "/aflam" else "/mosalsalat", page)
         }
-        // Search results come on one page.
-        if (page > 1) return AnimesPage(emptyList(), false)
-        val doc = getDoc(abs("/search/" + URLEncoder.encode(q, "UTF-8").replace("+", "%20")))
-            ?: return AnimesPage(emptyList(), false)
-        return AnimesPage(doc.cards(), false)
+        return searchAll(q, page)
+    }
+
+    // The site searches at /search?query=<q> and answers JSON when asked with an XHR header.
+    // The old /search/<q> path is ignored: the site reads an empty query and returns its default
+    // list, which is why every search used to come back with unrelated titles.
+    private class SearchPage(val items: List<SAnime>, val lastPage: Int, val total: Int)
+
+    private suspend fun searchPage(query: String, page: Int): SearchPage? {
+        val url = abs("/search") +
+            "?query=" + URLEncoder.encode(query, "UTF-8").replace("+", "%20") +
+            "&page=" + page
+        val root = getJson(url, abs("/"))?.jsonObject ?: return null
+        val items = (root["videos"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val href = obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val path = "/" + href.substringAfter("://").substringAfter("/")
+            if (!PATH_RE.matches(path)) return@mapNotNull null
+            val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (title.isEmpty() || title.startsWith("\uD83D\uDCFA")) return@mapNotNull null
+            SAnime.create().apply {
+                url = path
+                this.title = title
+                thumbnail_url = obj["poster_url"]?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.startsWith("http") && "placehold.co" !in it }
+            }
+        }
+        val pagination = root["pagination"]?.jsonObject
+        val lastPage = pagination?.get("last_page")?.jsonPrimitive?.intOrNull ?: 1
+        val total = pagination?.get("total")?.jsonPrimitive?.intOrNull ?: items.size
+        return SearchPage(items, lastPage, total)
+    }
+
+    private suspend fun searchAll(query: String, page: Int): AnimesPage {
+        val primary = searchPage(query, page)
+        val collected = mutableListOf<SAnime>()
+        primary?.items?.let(collected::addAll)
+
+        // The site compares raw characters against the stored title, so a title that carries a
+        // diacritic (الحبّار) is missed by the same word without it (الحبار), and hamza forms
+        // (أ/ا) split hits the same way. On the first page, widen the query with its own words and
+        // their prefixes, then rank everything locally so the real title comes first.
+        if (page == 1) {
+            val best = collected.minOfOrNull { titleScore(it.title, query) } ?: Int.MAX_VALUE
+            if (primary == null || primary.total == 0 || best > 2) {
+                searchTokens(query).forEach { token ->
+                    var hits = searchPage(token, 1)?.items.orEmpty()
+                    if (hits.isEmpty()) {
+                        for (len in (token.length - 1) downTo 3) {
+                            hits = searchPage(token.substring(0, len), 1)?.items.orEmpty()
+                            if (hits.isNotEmpty()) break
+                        }
+                    }
+                    collected += hits.take(MAX_TOKEN_RESULTS)
+                }
+            }
+        }
+
+        val ranked = collected.distinctBy { it.url }.sortedBy { titleScore(it.title, query) }
+        return AnimesPage(ranked, page < (primary?.lastPage ?: 1))
+    }
+
+    private fun searchTokens(query: String): List<String> = query.split(' ')
+        .map { it.trim() }
+        .filter { it.length >= 3 }
+        .distinct()
+        .sortedByDescending { it.length }
+        .take(3)
+
+    private fun normalizeTitle(value: String): String = buildString {
+        value.forEach { c ->
+            when (c) {
+                in '\u064B'..'\u0652', '\u0640', '\u0653', '\u0654', '\u0655' -> Unit
+                '\u0623', '\u0625', '\u0622', '\u0671' -> append('\u0627')
+                '\u0629' -> append('\u0647')
+                '\u0649' -> append('\u064A')
+                '\u0624' -> append('\u0648')
+                '\u0626' -> append('\u064A')
+                else -> append(c.lowercaseChar())
+            }
+        }
+    }.replace(Regex("\\s+"), " ").trim()
+
+    /** 0 = the title is the query, 1 = starts with it, 2 = contains it, 3+ = only words match, 5 = no match. */
+    private fun titleScore(title: String, query: String): Int {
+        val t = normalizeTitle(title)
+        val q = normalizeTitle(query)
+        if (q.isEmpty()) return 0
+        val tokens = q.split(' ').filter { it.isNotEmpty() }
+        return when {
+            t == q -> 0
+            t.startsWith(q) -> 1
+            t.contains(q) -> 2
+            tokens.isNotEmpty() && tokens.all { t.contains(it) } -> 3
+            tokens.count { t.contains(it) } >= 2 -> 4
+            else -> 5
+        }
     }
 
     // ============================== Details ===============================
@@ -291,5 +383,6 @@ class Stardima : Source() {
 
 private val PATH_RE = Regex("""/(tvshow|movie)/[0-9A-Za-z_-]+""")
 private const val PAGE_SIZE = 12
+private const val MAX_TOKEN_RESULTS = 12
 private const val DEFAULT_DOMAIN = "https://watch-jz.stardima.com.im"
 private const val PREF_DOMAIN = "domain"
