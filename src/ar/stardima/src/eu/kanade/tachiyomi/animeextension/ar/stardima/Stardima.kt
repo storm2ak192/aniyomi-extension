@@ -196,7 +196,7 @@ class Stardima : Source() {
             val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             if (title.isEmpty() || title.startsWith("\uD83D\uDCFA")) return@mapNotNull null
             SAnime.create().apply {
-                url = path
+                this.url = path
                 this.title = title
                 thumbnail_url = obj["poster_url"]?.jsonPrimitive?.contentOrNull
                     ?.takeIf { it.startsWith("http") && "placehold.co" !in it }
@@ -392,3 +392,4 @@ private const val PAGE_SIZE = 12
 private const val MAX_TOKEN_RESULTS = 12
 private const val DEFAULT_DOMAIN = "https://watch-jz.stardima.com.im"
 private const val PREF_DOMAIN = "domain"
+
