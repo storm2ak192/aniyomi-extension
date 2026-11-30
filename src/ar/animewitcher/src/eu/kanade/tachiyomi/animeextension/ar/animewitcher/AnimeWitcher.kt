@@ -409,9 +409,10 @@ class AnimeWitcher : Source() {
             client.get(url.toHttpUrl(), Headers.headersOf("User-Agent", "Mozilla/5.0")).use { res ->
                 val type = res.header("Content-Type").orEmpty()
                 val length = res.body.contentLength()
-                val markup = type.isEmpty() || type.contains("html", true) || type.contains("text", true)
+                val media = type.startsWith("video/", true) || type.startsWith("audio/", true) ||
+                    type.contains("octet-stream", true) || type.contains("mpegurl", true)
                 when {
-                    !markup -> ""
+                    media -> ""
                     length > MAX_PAGE_BYTES -> ""
                     else -> res.body.string()
                 }
@@ -479,10 +480,10 @@ class AnimeWitcher : Source() {
                 if (w1 == null || w2 == null || w3 == null || w4 == null) return null
                 val res1 = pageBody(link)
                 if (res1.isBlank()) return null
-                val part1 = res1.betweenMarkers(w1, w2).asUrlPart() ?: return null
+                val part1 = res1.betweenMarkers(w1, w2)?.replace("\">", "")?.trim() ?: return null
                 val res2 = pageBody("https://vidtube.one$part1")
                 if (res2.isBlank()) return null
-                val direct = res2.betweenMarkers(w3, w4).asUrlPart() ?: return null
+                val direct = res2.betweenMarkers(w3, w4) ?: return null
                 "https://$direct"
             }
 
@@ -504,8 +505,12 @@ class AnimeWitcher : Source() {
                 if (w1 == null || w2 == null) return null
                 val res = pageBody(link)
                 if (res.isBlank()) return null
-                val extracted = res.betweenMarkers(w1, w2).asUrlPart() ?: return null
-                if (extracted.startsWith("http")) extracted else "https://$extracted"
+                val extracted = res.betweenMarkers(w1, w2)?.replace("amp;", "") ?: return null
+                when {
+                    extracted.startsWith("http") -> extracted
+                    extracted.isBlank() -> null
+                    else -> "https://$extracted"
+                }
             }
         }
     }
@@ -518,7 +523,8 @@ class AnimeWitcher : Source() {
         val originalLink = memo["orig"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
 
         val url = resolveServer(name, hoster.hosterUrl, originalLink)
-            ?.takeIf { it.isNotBlank() && !it.startsWith("<") }
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.startsWith("<") && it.length <= MAX_URL_LENGTH && !it.contains("<html", true) && !it.contains('\n') }
             ?: return emptyList()
 
         val headers = if (name.uppercase() == "KF") {
@@ -542,7 +548,8 @@ class AnimeWitcher : Source() {
 
 private val PD_API_FILE = Regex("""pixeldrain\.com/api/(?:file|video)/[A-Za-z0-9_-]+""")
 private val PD_LINK = Regex("""pixeldrain\.com/(?:api/(?:file|video)/|u/|l/)([A-Za-z0-9_-]+)""")
-private const val MAX_PAGE_BYTES = 1024L * 1024L
+private const val MAX_PAGE_BYTES = 8L * 1024L * 1024L
+private const val MAX_URL_LENGTH = 4096
 private const val DEFAULT_DOMAIN = "https://animewitcher.com"
 private const val PREF_DOMAIN = "domain"
 
