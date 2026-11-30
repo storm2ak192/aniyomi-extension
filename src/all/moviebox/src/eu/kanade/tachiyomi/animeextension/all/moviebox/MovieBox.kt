@@ -58,7 +58,7 @@ class MovieBox : Source() {
 
     // ============================== Network ===============================
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val jp = Json { ignoreUnknownKeys = true }
 
     private fun JsonObject.str(k: String) = this[k]?.takeIf { it !is JsonNull }?.jsonPrimitive?.contentOrNull
     private fun JsonObject.obj(k: String) = this[k] as? JsonObject
@@ -80,7 +80,7 @@ class MovieBox : Source() {
     private fun saveToken(res: Response) {
         val x = res.header("x-user") ?: return
         val t = try {
-            json.parseToJsonElement(x).jsonObject.str("token")
+            jp.parseToJsonElement(x).jsonObject.str("token")
         } catch (e: Exception) {
             null
         }
@@ -106,7 +106,7 @@ class MovieBox : Source() {
                 res.body.string()
             }
             val obj = try {
-                json.parseToJsonElement(text).jsonObject
+                jp.parseToJsonElement(text).jsonObject
             } catch (e: Exception) {
                 throw Exception("MovieBox: unexpected answer from the server (${text.take(80)})")
             }
