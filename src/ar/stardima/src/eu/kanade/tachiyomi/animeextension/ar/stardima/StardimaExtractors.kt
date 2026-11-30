@@ -89,10 +89,47 @@ internal object StardimaExtractors {
         if (clean.isEmpty()) return emptyList()
         return try {
             resolveAt(client, clean, referer, label, quality, 0).distinctBy { it.videoUrl }
+                .flatMap { expandHls(client, it) }.distinctBy { it.videoUrl }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
             emptyList()
+        }
+    }
+
+    private val STREAM_INF_RE = Regex("""#EXT-X-STREAM-INF:([^\r\n]*)\r?\n([^\r\n#][^\r\n]*)""")
+    private val RES_ATTR_RE = Regex("""RESOLUTION=(\d+)x(\d+)""")
+
+    /** An HLS master playlist hides its qualities behind one link. Each variant becomes its own entry. */
+    private suspend fun expandHls(client: OkHttpClient, video: Video): List<Video> {
+        val url = video.videoUrl
+        if (!url.contains(".m3u8", ignoreCase = true)) return listOf(video)
+        return try {
+            val base = url.toHttpUrlOrNull() ?: return listOf(video)
+            val body = fetchText(client, url, video.headers ?: headers(url)) ?: return listOf(video)
+            if (!body.contains("#EXT-X-STREAM-INF")) return listOf(video)
+            val variants = STREAM_INF_RE.findAll(body).mapNotNull { m ->
+                val height = RES_ATTR_RE.find(m.groupValues[1])?.groupValues?.get(2)?.toIntOrNull()
+                    ?: return@mapNotNull null
+                val link = base.resolve(m.groupValues[2].trim())?.toString() ?: return@mapNotNull null
+                height to link
+            }.distinctBy { it.second }.sortedByDescending { it.first }.toList()
+            if (variants.size < 2) return listOf(video)
+            val head = video.videoTitle.substringBefore(" · ")
+            variants.map { (height, link) ->
+                Video(
+                    videoUrl = link,
+                    videoTitle = "$head · ${height}p",
+                    resolution = height,
+                    headers = video.headers,
+                )
+            } + video.let {
+                Video(videoUrl = it.videoUrl, videoTitle = "$head · تلقائي", resolution = null, headers = it.headers)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            listOf(video)
         }
     }
 
