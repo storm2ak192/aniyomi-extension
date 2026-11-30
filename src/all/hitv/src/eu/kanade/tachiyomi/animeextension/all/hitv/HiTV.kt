@@ -4,6 +4,7 @@ import android.util.Base64
 import android.widget.Toast
 import androidx.preference.EditTextPreference
 import androidx.preference.PreferenceScreen
+import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
@@ -233,19 +234,112 @@ class HiTV : Source() {
         }
     }
 
-    private fun search(query: String, page: Int): AnimesPage {
-        // The server ignores "page", so ask for page*PAGE items and keep the newest slice.
-        val size = (page * PAGE).coerceAtMost(100)
+    private class Meta(val anime: SAnime, val type: Int, val tags: List<String>, val areas: List<String>, val year: Int, val score: Double)
+
+    private fun toMeta(o: JsonObject): Meta? {
+        val a = toAnime(o) ?: return null
+        fun names(k: String) = (o[k] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.str("name")?.trim() }
+        return Meta(
+            a,
+            o["domainType"]?.jsonPrimitive?.intOrNull ?: 0,
+            names("categoryTag"),
+            names("areas"),
+            o.str("releaseTime")?.toIntOrNull() ?: 0,
+            o.str("score")?.toDoubleOrNull() ?: 0.0,
+        )
+    }
+
+    private fun fetch(keyword: String, size: Int): List<Meta> {
         val res = authed(
             "POST",
             "/cms/v2/h5/search/searchWithKeyWord",
-            mapOf("searchKeyWord" to query, "size" to size, "sort" to "", "searchType" to ""),
+            mapOf("searchKeyWord" to keyword, "size" to size, "sort" to "", "searchType" to ""),
         )
-        val all = (res["data"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::toAnime) }
-        val from = (page - 1) * PAGE
-        val slice = if (from >= all.size) emptyList() else all.drop(from).take(PAGE)
-        return AnimesPage(slice, all.size >= size && size < 100)
+        return (res["data"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::toMeta) }
     }
+
+    private var poolCache: Pair<Long, List<Meta>>? = null
+
+    /** The API has no browse-by-genre call, so a filter-only browse is built from broad searches and cached for a few minutes. */
+    private fun pool(): List<Meta> {
+        poolCache?.let { (t, l) -> if (System.currentTimeMillis() - t < 10 * 60 * 1000) return l }
+        val seen = LinkedHashMap<String, Meta>()
+        for (k in POOL_KEYWORDS) {
+            try {
+                fetch(k, 100).forEach { seen.putIfAbsent(it.anime.url, it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+        if (seen.isEmpty()) throw Exception("HiTV: could not load titles. Check your connection and try again.")
+        return seen.values.toList().also { poolCache = System.currentTimeMillis() to it }
+    }
+
+    private fun search(query: String, page: Int, filters: AnimeFilterList): AnimesPage {
+        val f = filters.filterIsInstance<HiFilter>()
+        val active = f.any { it.isActive() }
+        val items = if (query.isBlank()) pool() else fetch(query, 100)
+        var out = items.filter { m -> f.all { it.accepts(m) } }
+        val sort = filters.filterIsInstance<SortFilter>().firstOrNull()?.state ?: 0
+        out = when (sort) {
+            1 -> out.sortedByDescending { it.year }
+            2 -> out.sortedBy { if (it.year == 0) Int.MAX_VALUE else it.year }
+            3 -> out.sortedByDescending { it.score }
+            4 -> out.sortedBy { it.anime.title.lowercase() }
+            else -> out
+        }
+        val from = (page - 1) * PAGE
+        val slice = if (from >= out.size) emptyList() else out.drop(from).take(PAGE)
+        if (slice.isEmpty() && page == 1 && active) throw Exception("HiTV: no titles match these filters. Try fewer filters.")
+        return AnimesPage(slice.map { it.anime }, from + PAGE < out.size)
+    }
+
+    private interface HiFilter {
+        fun isActive(): Boolean
+        fun accepts(m: Meta): Boolean
+    }
+
+    private class TypeFilter : AnimeFilter.Select<String>("Type", arrayOf("All", "Movie", "Series")), HiFilter {
+        override fun isActive() = state != 0
+        override fun accepts(m: Meta) = state == 0 || (state == 1 && m.type == 0) || (state == 2 && m.type == 1)
+    }
+
+    private class GenreFilter : AnimeFilter.Select<String>("Genre", arrayOf("All") + GENRES), HiFilter {
+        override fun isActive() = state != 0
+        override fun accepts(m: Meta) = state == 0 || m.tags.any { it.equals(values[state], true) }
+    }
+
+    private class CountryFilter : AnimeFilter.Select<String>("Country", arrayOf("All") + COUNTRIES), HiFilter {
+        override fun isActive() = state != 0
+        override fun accepts(m: Meta) = state == 0 || m.areas.any { it.equals(values[state], true) }
+    }
+
+    private class YearFilter : AnimeFilter.Select<String>("Year", arrayOf("All") + YEARS), HiFilter {
+        override fun isActive() = state != 0
+        override fun accepts(m: Meta): Boolean {
+            if (state == 0) return true
+            val v = values[state]
+            return if (v == "Before 2010") m.year in 1..2009 else m.year == v.toIntOrNull()
+        }
+    }
+
+    private class ScoreFilter : AnimeFilter.Select<String>("Minimum score", arrayOf("Any", "5+", "6+", "7+", "8+")), HiFilter {
+        override fun isActive() = state != 0
+        override fun accepts(m: Meta) = state == 0 || m.score >= (state + 4).toDouble()
+    }
+
+    private class SortFilter : AnimeFilter.Select<String>("Sort by", arrayOf("Default", "Newest", "Oldest", "Highest score", "Title A-Z"))
+
+    override fun getFilterList() = AnimeFilterList(
+        AnimeFilter.Header("Filters apply to the search results. With an empty search they browse a pool of titles."),
+        TypeFilter(),
+        GenreFilter(),
+        CountryFilter(),
+        YearFilter(),
+        ScoreFilter(),
+        SortFilter(),
+    )
 
     override suspend fun getPopularAnime(page: Int): AnimesPage {
         val res = authed("GET", "/cms/h5/popular/list", mapOf("page" to page, "size" to PAGE))
@@ -262,8 +356,10 @@ class HiTV : Source() {
     override suspend fun getLatestUpdates(page: Int): AnimesPage = AnimesPage(emptyList(), false)
 
     override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
-        if (query.isBlank()) return getPopularAnime(page)
-        return search(query.trim(), page)
+        val active = filters.filterIsInstance<HiFilter>().any { it.isActive() } ||
+            (filters.filterIsInstance<SortFilter>().firstOrNull()?.state ?: 0) != 0
+        if (query.isBlank() && !active) return getPopularAnime(page)
+        return search(query.trim(), page, filters)
     }
 
     // ============================== Details ===============================
@@ -358,6 +454,19 @@ class HiTV : Source() {
 }
 
 private const val PAGE = 20
+private val POOL_KEYWORDS = listOf("a", "e", "i", "o", "u", "s", "t", "n", "love", "the")
+private val GENRES = arrayOf(
+    "Drama", "Romantic", "Comedy", "Action", "Thriller", "Crime", "Sci-Fi", "Fantasy", "Family", "Suspense",
+    "Horror", "Adventure", "Documentary", "Biography", "History", "War", "Musical", "Anime", "Reality show",
+    "Costume", "Sports", "Short film", "Bossy CEO", "Sweet Romance", "Revenge", "Rebirth",
+)
+private val COUNTRIES = arrayOf(
+    "China", "America", "Hongkong", "U.K", "France", "Germany", "Canada", "Italy", "Belgium", "Nigeria",
+    "South Africa", "Japan", "South Korea", "Spain", "Norway", "Sweden", "Australia", "India", "Thailand", "Taiwan",
+)
+private val YEARS = arrayOf(
+    "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018", "2017", "2016", "2015", "2014", "2013", "2012", "2011", "2010", "Before 2010",
+)
 private const val VERSION_CODE = "32"
 private const val UA = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 private const val PREF_EMAIL = "email"
