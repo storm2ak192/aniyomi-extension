@@ -403,8 +403,19 @@ class AnimeWitcher : Source() {
         val w1 = words?.str("word1")
         val w2 = words?.str("word2")
 
+        // A server link can point straight at the video file. Reading that body would pull
+        // hundreds of megabytes into a string and take the app down, so only markup is read.
         suspend fun pageBody(url: String): String = try {
-            client.get(url.toHttpUrl(), Headers.headersOf("User-Agent", "Mozilla/5.0")).body.string()
+            client.get(url.toHttpUrl(), Headers.headersOf("User-Agent", "Mozilla/5.0")).use { res ->
+                val type = res.header("Content-Type").orEmpty()
+                val length = res.body.contentLength()
+                val markup = type.isEmpty() || type.contains("html", true) || type.contains("text", true)
+                when {
+                    !markup -> ""
+                    length > MAX_PAGE_BYTES -> ""
+                    else -> res.body.string()
+                }
+            }
         } catch (_: Throwable) {
             ""
         }
@@ -448,11 +459,15 @@ class AnimeWitcher : Source() {
             "QI" -> originalLink ?: link
 
             "PD" -> {
-                // pixeldrain: /u/{id} plays directly through the api endpoint
+                // A link that already points at pixeldrain's file api plays as it is, and it must
+                // never be fetched: reading that body would pull the whole video into memory and
+                // take the app down, which is exactly what this server did.
+                if (PD_API_FILE.containsMatchIn(link)) return link
+                // /u/{id} plays directly through the api endpoint.
                 val html = pageBody(link)
                 val og = Regex("""<meta property="og:video" content="([^"]+)""").find(html)?.groupValues?.get(1)
                 if (!og.isNullOrEmpty()) return og.htmlDecode()
-                val uid = Regex("pixeldrain\\.com/(?:u|l)/([A-Za-z0-9_-]+)").find(link)?.groupValues?.get(1)
+                val uid = PD_LINK.find(link)?.groupValues?.get(1)
                     ?: Regex("(/u/[A-Za-z0-9_-]+)").find(html)?.groupValues?.get(1)?.substringAfter("/")
                     ?: return link
                 "https://pixeldrain.com/api/video/$uid"
@@ -525,6 +540,9 @@ class AnimeWitcher : Source() {
     }
 }
 
+private val PD_API_FILE = Regex("""pixeldrain\.com/api/(?:file|video)/[A-Za-z0-9_-]+""")
+private val PD_LINK = Regex("""pixeldrain\.com/(?:api/(?:file|video)/|u/|l/)([A-Za-z0-9_-]+)""")
+private const val MAX_PAGE_BYTES = 1024L * 1024L
 private const val DEFAULT_DOMAIN = "https://animewitcher.com"
 private const val PREF_DOMAIN = "domain"
 
