@@ -37,7 +37,7 @@ class TopCinema : Source() {
 
     override val lang = "ar"
 
-    override val baseUrl = "https://topcinemaa.tv"
+    override val baseUrl = "https://topcinema.to"
 
     override val supportsLatest = true
 
@@ -202,7 +202,19 @@ class TopCinema : Source() {
         // Headers must be ASCII: episode slugs contain Arabic, and a raw (non-encoded)
         // Referer makes OkHttp throw, which silently dropped every ajax server.
         val encodedWatchUrl = watchUrl.toHttpUrl().toString()
-        val doc = getDoc(watchUrl, "$baseUrl/") ?: return emptyList()
+        // The site moves domains behind redirects (topcinemaa.tv -> topcinema.cam -> topcinema.to).
+        // A POST does not survive a redirect, so the server ajax must go to the host the watch
+        // page actually loaded from.
+        val page = try {
+            client.get(watchUrl.toHttpUrl(), headers("$baseUrl/"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        val finalUrl = page.request.url
+        val origin = "${finalUrl.scheme}://${finalUrl.host}"
+        val doc = Jsoup.parse(page.body.string(), finalUrl.toString())
         val hosters = mutableListOf<Hoster>()
 
         doc.selectFirst(".player--iframe iframe")?.attr("src")?.takeIf { it.isNotBlank() }?.let { src ->
@@ -211,7 +223,7 @@ class TopCinema : Source() {
             hosters += Hoster(src, label)
         }
 
-        val serverUrl = "$baseUrl/wp-content/themes/movies2023/Ajaxat/Single/Server.php"
+        val serverUrl = "$origin/wp-content/themes/movies2023/Ajaxat/Single/Server.php"
         for (li in doc.select("li.server--item")) {
             val id = li.attr("data-id")
             val index = li.attr("data-server")
