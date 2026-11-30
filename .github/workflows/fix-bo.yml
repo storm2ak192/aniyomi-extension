@@ -18,7 +18,7 @@ jobs:
 
       - name: Restore and patch
         run: |
-          BASE=$(git log --format='%H %s' | grep -m1 'FaselHD: import module' | cut -d' ' -f1)
+          BASE=$(git log --format='%H %s' | grep -m1 'FaselHD: add extension module' | cut -d' ' -f1)
           echo "base commit: $BASE"
           git show "$BASE:.github/workflows/build_others.yml" > .github/workflows/build_others.yml
           sed -i "s#      - 'src/ar/topcinema/\*\*'#      - 'src/ar/topcinema/**'\n      - 'src/ar/faselhd/**'#" .github/workflows/build_others.yml
