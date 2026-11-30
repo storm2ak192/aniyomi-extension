@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
+import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import extensions.utils.Source
 import extensions.utils.get
@@ -286,6 +287,7 @@ class Anime4Up : Source() {
         val label: String,
         val quality: String? = null,
         val referer: String? = null,
+        val audio: List<String> = emptyList(),
     )
 
     override suspend fun getHosterList(episode: SEpisode): List<Hoster> {
@@ -327,6 +329,7 @@ class Anime4Up : Source() {
                     videoTitle = link.label,
                     resolution = QualityUtils.heightOf(link.quality) ?: QualityUtils.heightOf(link.label),
                     headers = headersFor(link.referer ?: referer),
+                    audioTracks = link.audio.map { Track(it, "Audio") },
                 )
             }
     }
@@ -389,7 +392,35 @@ class Anime4Up : Source() {
         val (html, finalUrl) = bodyOf(url, referer) ?: return emptyList()
         val stream = VNX_STREAM.find(html)?.groupValues?.get(1) ?: return emptyList()
 
-        return listOf(StreamLink(stream, "$serverName · HLS", referer = finalUrl))
+        return expandHls(stream, serverName, finalUrl)
+    }
+
+    /**
+     * Reads an HLS master playlist and lists each quality as its own entry ("server · 1080p").
+     * If the playlist keeps audio in a separate group, the audio rendition is attached to every entry.
+     * Falls back to the plain master link when the playlist can't be read or has no resolutions.
+     */
+    private suspend fun expandHls(master: String, serverName: String, referer: String): List<StreamLink> {
+        val fallback = listOf(StreamLink(master, "$serverName · HLS", referer = referer))
+        val text = bodyOf(master, referer)?.first ?: return fallback
+        if (!text.contains("#EXTM3U")) return fallback
+        val base = master.toHttpUrlOrNull()
+        fun abs(ref: String): String? = if (ref.startsWith("http")) ref else base?.resolve(ref)?.toString()
+        val audio = Regex("""#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*URI="([^"]+)"""").findAll(text)
+            .mapNotNull { abs(it.groupValues[1]) }.distinct().take(3).toList()
+        val lines = text.lines().map { it.trim() }
+        val variants = mutableListOf<Pair<Int, String>>()
+        lines.forEachIndexed { i, line ->
+            if (!line.startsWith("#EXT-X-STREAM-INF")) return@forEachIndexed
+            val height = Regex("""RESOLUTION=\d+x(\d+)""").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: return@forEachIndexed
+            val uri = lines.drop(i + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return@forEachIndexed
+            abs(uri)?.let { variants += height to it }
+        }
+        if (variants.isEmpty()) return fallback
+        val perQuality = variants.distinctBy { it.first }.sortedByDescending { it.first }.map { (h, u) ->
+            StreamLink(u, "$serverName · ${h}p", quality = h.toString(), referer = referer, audio = audio)
+        }
+        return if (perQuality.size > 1) perQuality + StreamLink(master, "$serverName · تلقائي", referer = referer) else perQuality
     }
 
     /** Laravel/Inertia player (`share4max`, `megamax`): the mirrors sit behind an X-Inertia request. */
