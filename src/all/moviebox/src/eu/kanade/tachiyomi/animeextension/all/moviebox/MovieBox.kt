@@ -306,7 +306,8 @@ class MovieBox : Source() {
             c.obj("data")?.arr("captions").orEmpty().mapNotNull { o ->
                 val u = o.str("url") ?: return@mapNotNull null
                 o.str("lan").orEmpty() to Track(u, o.str("lanName") ?: o.str("lan") ?: "sub")
-            }.sortedBy { if (it.first == pref) 0 else 1 }.map { it.second }
+            }.filter { it.first == pref || it.first == "en" }
+                .sortedBy { if (it.first == pref) 0 else 1 }.map { it.second }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
