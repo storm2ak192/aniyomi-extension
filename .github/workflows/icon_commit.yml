@@ -1,7 +1,9 @@
 name: Commit extension icons
 
-# One-shot helper: decodes the base64 payloads under .github/icons/ into the
-# extension res/ trees and commits them. Run manually, then it can be deleted.
+# One-shot helper: unpacks .github/icons/pack.b64 (all densities of the icons for
+# HiTV, MovieBox, EgyDead and AnimePahe) into the extension res/ trees, removes the
+# HiTV/MovieBox letter-H vector icons, bumps those four extensions by one versionCode
+# and commits. Run manually.
 on:
   workflow_dispatch:
 
@@ -13,17 +15,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Decode icons into place
+      - name: Unpack icons and bump versions
         run: |
-          mkdir -p src/en/animepahe/res/mipmap-xxxhdpi src/ar/egydead/res/mipmap-xxxhdpi src/ar/topcinema/res/mipmap-xxxhdpi
-          base64 -d .github/icons/animepahe.b64 > src/en/animepahe/res/mipmap-xxxhdpi/ic_launcher.png
-          base64 -d .github/icons/egydead.b64 > src/ar/egydead/res/mipmap-xxxhdpi/ic_launcher.png
-          base64 -d .github/icons/topcinema.b64 > src/ar/topcinema/res/mipmap-xxxhdpi/ic_launcher.png
-          rm -f .github/icons/animepahe.b64 .github/icons/egydead.b64 .github/icons/topcinema.b64
+          base64 -d .github/icons/pack.b64 | tar xz -C .
+          rm -f .github/icons/pack.b64
+          rm -f src/all/hitv/res/mipmap-anydpi/ic_launcher.xml src/all/moviebox/res/mipmap-anydpi/ic_launcher.xml
+          rmdir src/all/hitv/res/mipmap-anydpi src/all/moviebox/res/mipmap-anydpi 2>/dev/null || true
+          sed -i 's/versionCode = 7$/versionCode = 8/' src/all/hitv/build.gradle.kts
+          sed -i 's/versionCode = 2$/versionCode = 3/' src/all/moviebox/build.gradle.kts
+          sed -i 's/versionCode = 5$/versionCode = 6/' src/ar/egydead/build.gradle.kts
+          sed -i 's/versionCode = 8$/versionCode = 9/' src/en/animepahe/build.gradle.kts
+          grep -n versionCode src/all/hitv/build.gradle.kts src/all/moviebox/build.gradle.kts src/ar/egydead/build.gradle.kts src/en/animepahe/build.gradle.kts
+          git status --short
       - name: Commit and push
         run: |
           git config user.name "storm2ak192"
           git config user.email "storm2ak192@users.noreply.github.com"
           git add -A
-          git commit -m "Add site icons for AnimePahe, EgyDead, TopCinema (mipmap-xxxhdpi)"
+          git commit -m "Icons: HiTV and MovieBox own logos, EgyDead and AnimePahe all densities"
           git push
