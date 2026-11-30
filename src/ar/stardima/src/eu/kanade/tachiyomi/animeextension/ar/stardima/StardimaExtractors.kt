@@ -100,10 +100,18 @@ internal object StardimaExtractors {
     private val STREAM_INF_RE = Regex("""#EXT-X-STREAM-INF:([^\r\n]*)\r?\n([^\r\n#][^\r\n]*)""")
     private val RES_ATTR_RE = Regex("""RESOLUTION=(\d+)x(\d+)""")
 
-    /** An HLS master playlist hides its qualities behind one link. Each variant becomes its own entry. */
+    /**
+     * Gives every entry its real quality. An HLS master lists its variants, so each one becomes its own
+     * entry. A plain mp4 carries its size in the file header. A host with one quality gets one labeled entry.
+     */
     private suspend fun expandHls(client: OkHttpClient, video: Video): List<Video> {
         val url = video.videoUrl
-        if (!url.contains(".m3u8", ignoreCase = true)) return listOf(video)
+        val head = video.videoTitle.substringBefore(" · ")
+        if (!url.contains(".m3u8", ignoreCase = true)) {
+            if (!url.contains(".mp4", ignoreCase = true) || video.resolution != null) return listOf(video)
+            val height = mp4Height(client, url, video.headers ?: headers(url)) ?: return listOf(video)
+            return listOf(Video(videoUrl = url, videoTitle = "$head · ${height}p", resolution = height, headers = video.headers))
+        }
         return try {
             val base = url.toHttpUrlOrNull() ?: return listOf(video)
             val body = fetchText(client, url, video.headers ?: headers(url)) ?: return listOf(video)
@@ -114,23 +122,63 @@ internal object StardimaExtractors {
                 val link = base.resolve(m.groupValues[2].trim())?.toString() ?: return@mapNotNull null
                 height to link
             }.distinctBy { it.second }.sortedByDescending { it.first }.toList()
-            if (variants.size < 2) return listOf(video)
-            val head = video.videoTitle.substringBefore(" · ")
-            variants.map { (height, link) ->
-                Video(
-                    videoUrl = link,
-                    videoTitle = "$head · ${height}p",
-                    resolution = height,
-                    headers = video.headers,
-                )
-            } + video.let {
-                Video(videoUrl = it.videoUrl, videoTitle = "$head · تلقائي", resolution = null, headers = it.headers)
+            if (variants.isEmpty()) return listOf(video)
+            if (variants.size == 1) {
+                val height = variants[0].first
+                return listOf(Video(videoUrl = url, videoTitle = "$head · ${height}p", resolution = height, headers = video.headers))
             }
+            variants.map { (height, link) ->
+                Video(videoUrl = link, videoTitle = "$head · ${height}p", resolution = height, headers = video.headers)
+            } + Video(videoUrl = url, videoTitle = "$head · تلقائي", resolution = null, headers = video.headers)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
             listOf(video)
         }
+    }
+
+    /** Reads the picture height from the first megabyte of an mp4 (the "tkhd" box). Null when it is not there. */
+    private suspend fun mp4Height(client: OkHttpClient, url: String, headers: Headers): Int? = try {
+        val ranged = headers.newBuilder().set("Range", "bytes=0-1048575").build()
+        val response = client.get(url.toHttpUrl(), ranged, ensureSuccess = false)
+        val bytes = response.use {
+            if (!it.isSuccessful) return@use null
+            val source = it.body.source()
+            source.request(1_048_576)
+            source.buffer.readByteArray(minOf(source.buffer.size, 1_048_576L))
+        }
+        var best: Int? = null
+        if (bytes != null) {
+            var i = 0
+            while (true) {
+                i = indexOfTag(bytes, i)
+                if (i < 0) break
+                val version = bytes[i + 4].toInt()
+                val off = i + 4 + if (version == 0) 76 else 88
+                if (off + 8 <= bytes.size) {
+                    val h = (((bytes[off + 4].toInt() and 0xFF) shl 24) or ((bytes[off + 5].toInt() and 0xFF) shl 16) or
+                        ((bytes[off + 6].toInt() and 0xFF) shl 8) or (bytes[off + 7].toInt() and 0xFF)) ushr 16
+                    if (h in 100..4320 && (best == null || h > best)) best = h
+                }
+                i += 4
+            }
+        }
+        best
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun indexOfTag(bytes: ByteArray, from: Int): Int {
+        var i = from
+        while (i + 4 <= bytes.size) {
+            if (bytes[i] == 't'.code.toByte() && bytes[i + 1] == 'k'.code.toByte() &&
+                bytes[i + 2] == 'h'.code.toByte() && bytes[i + 3] == 'd'.code.toByte()
+            ) return i
+            i++
+        }
+        return -1
     }
 
     private suspend fun resolveAt(
