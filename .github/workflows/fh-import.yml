@@ -1,0 +1,32 @@
+name: Import FaselHD module
+
+# One-shot helper: unpacks the FaselHD extension module (source, gradle, icons) from
+# .github/tmp/fh.b64 and drops the temporary payload and this workflow in the same commit.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack module
+        run: |
+          base64 -d ".github/tmp/fh.b64/fh.b64" > /tmp/fh.tgz
+          rm -rf src/ar/faselhd .github/tmp
+          tar xzf /tmp/fh.tgz -C .
+          rm -f .github/workflows/fh-import.yml
+          find src/ar/faselhd -type f | sort
+          git status --short
+
+      - name: Commit and push
+        run: |
+          git config user.name "storm2ak192"
+          git config user.email "storm2ak192@users.noreply.github.com"
+          git add -A
+          git commit -m "FaselHD: add extension module"
+          git push
