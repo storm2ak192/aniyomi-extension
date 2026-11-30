@@ -6,7 +6,7 @@ plugins {
 
 extension {
     name = "HiTV"
-    versionCode = 6
+    versionCode = 7
     contentWarning = ContentWarning.SAFE
 }
 
