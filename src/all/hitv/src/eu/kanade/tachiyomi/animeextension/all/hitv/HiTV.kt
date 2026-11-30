@@ -29,6 +29,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.Locale
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -276,10 +277,104 @@ class HiTV : Source() {
         return seen.values.toList().also { poolCache = System.currentTimeMillis() to it }
     }
 
+    // ============================ Smart search ============================
+
+    private fun norm(s: String) = s.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
+    private fun lev(a: String, b: String): Int {
+        if (a == b) return 0
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            for (j in 1..b.length) {
+                cur[j] = minOf(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            }
+            prev = cur
+        }
+        return prev[b.length]
+    }
+
+    /** How well a title matches what was typed: exact, prefix, contains, share of words found, then near-spellings. */
+    private fun relevance(title: String, nq: String, tokens: List<String>): Int {
+        val t = norm(title)
+        if (t.isEmpty() || nq.isEmpty()) return 0
+        val tj = t.replace(" ", "")
+        val qj = nq.replace(" ", "")
+        if (t == nq || tj == qj) return 100
+        if (t.startsWith(nq) || tj.startsWith(qj)) return 85
+        if (t.contains(nq) || tj.contains(qj)) return 70
+        if (tokens.isEmpty()) return 0
+        val words = t.split(" ")
+        var hit = 0
+        var near = 0
+        for (q in tokens) {
+            when {
+                t.contains(q) -> hit++
+                q.length >= 4 && words.any { w -> lev(w, q) <= (if (q.length >= 7) 2 else 1) } -> near++
+            }
+        }
+        return (hit * 50 + near * 30) / tokens.size
+    }
+
+    /**
+     * The server only matches loosely, so this tries the typed text, a cleaned version, the words glued or split,
+     * the key words alone and shortened words, then ranks everything by how close the title is to what was typed.
+     * If still nothing is close, it looks for near spellings in the cached title pool.
+     */
+    private fun smartSearch(query: String): List<Meta> {
+        val raw = query.trim()
+        val nq = norm(raw)
+        val tokens = nq.split(" ").filter { it.isNotEmpty() }
+        val sig = tokens.filter { it !in STOP_WORDS && it.length > 1 }.ifEmpty { tokens }
+        val seen = LinkedHashMap<String, Meta>()
+        fetch(raw, 100).forEach { seen.putIfAbsent(it.anime.url, it) }
+
+        fun good() = seen.values.count { relevance(it.anime.title, nq, sig) >= 40 }
+        if (good() < 5) {
+            val variants = LinkedHashSet<String>()
+            variants += nq
+            if (tokens.size > 1) variants += tokens.joinToString("")
+            if (sig.isNotEmpty() && sig != tokens) variants += sig.joinToString(" ")
+            if (nq.length >= 4 && tokens.size == 1) variants += nq.dropLast(1)
+            sig.sortedByDescending { it.length }.take(3).forEach { w ->
+                variants += w
+                if (w.length >= 6) variants += w.take(w.length - 2)
+            }
+            variants.remove(raw)
+            for (v in variants.take(7)) {
+                if (v.length < 2) continue
+                try {
+                    fetch(v, 100).forEach { seen.putIfAbsent(it.anime.url, it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
+                if (good() >= 10) break
+            }
+        }
+        if (good() == 0) {
+            val near = pool().filter { m ->
+                val t = norm(m.anime.title).replace(" ", "")
+                val q = nq.replace(" ", "")
+                q.length >= 3 && (lev(t, q) * 100 / maxOf(t.length, q.length) <= 35 || relevance(m.anime.title, nq, sig) >= 30)
+            }
+            near.forEach { seen.putIfAbsent(it.anime.url, it) }
+        }
+        val order = seen.values.toList()
+        val ranked = order.withIndex()
+            .sortedWith(compareByDescending<IndexedValue<Meta>> { relevance(it.value.anime.title, nq, sig) }.thenBy { it.index })
+            .map { it.value }
+        if (ranked.isEmpty()) {
+            throw Exception("HiTV: nothing found for \"$raw\" (also tried spacing, partial words and near spellings). HiTV's catalog may not have it; try another spelling or title.")
+        }
+        return ranked
+    }
+
     private fun search(query: String, page: Int, filters: AnimeFilterList): AnimesPage {
         val f = filters.filterIsInstance<HiFilter>()
         val active = f.any { it.isActive() }
-        val items = if (query.isBlank()) pool() else fetch(query, 100)
+        val items = if (query.isBlank()) pool() else smartSearch(query)
         var out = items.filter { m -> f.all { it.accepts(m) } }
         val sort = filters.filterIsInstance<SortFilter>().firstOrNull()?.state ?: 0
         out = when (sort) {
@@ -454,6 +549,7 @@ class HiTV : Source() {
 }
 
 private const val PAGE = 20
+private val STOP_WORDS = setOf("the", "a", "an", "of", "and", "in", "on", "to", "for", "is", "my", "me")
 private val POOL_KEYWORDS = listOf("a", "e", "i", "o", "u", "s", "t", "n", "love", "the")
 private val GENRES = arrayOf(
     "Drama", "Romantic", "Comedy", "Action", "Thriller", "Crime", "Sci-Fi", "Fantasy", "Family", "Suspense",
