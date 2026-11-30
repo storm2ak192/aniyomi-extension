@@ -25,6 +25,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.CacheControl
 import okhttp3.FormBody
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -112,8 +113,8 @@ class EgyDead : Source() {
     // (the page's own check, same user agent) and retry once with the clearance cookie.
     private suspend fun send(url: String, referer: String?, body: FormBody? = null): Response {
         suspend fun once(): Response =
-            if (body == null) plainClient.get(url.toHttpUrl(), headers(referer))
-            else plainClient.post(url.toHttpUrl(), headers(referer), body)
+            if (body == null) plainClient.get(url.toHttpUrl(), headers(referer), CacheControl.FORCE_NETWORK, false)
+            else plainClient.post(url.toHttpUrl(), headers(referer), body, false)
         var response = once()
         if (isChallenge(response)) {
             response.close()
@@ -186,6 +187,7 @@ class EgyDead : Source() {
 
     private suspend fun getDoc(url: String, referer: String? = "$baseUrl/"): Document? = try {
         val response = send(url, referer)
+        if (!response.isSuccessful) return null
         Jsoup.parse(response.body.string(), url)
     } catch (e: CancellationException) {
         throw e
