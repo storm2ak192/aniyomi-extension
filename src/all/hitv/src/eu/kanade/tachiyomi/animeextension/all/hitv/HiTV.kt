@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.animeextension.all.hitv
 import android.util.Base64
 import android.widget.Toast
 import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
@@ -49,6 +50,30 @@ class HiTV : Source() {
     // ============================== Settings ==============================
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
+        ListPreference(screen.context).apply {
+            key = PREF_REGION
+            title = "Catalog region"
+            summary = "%s. HiTV shows a different catalog per country. This sends a country hint to HiTV (like a VPN for the listing). Default: Saudi Arabia, the catalog that matched the HiTV app on an Egyptian phone."
+            entries = REGION_NAMES
+            entryValues = REGION_VALUES
+            setDefaultValue(DEFAULT_REGION)
+            setOnPreferenceChangeListener { _, _ ->
+                poolCache = null
+                true
+            }
+        }.also(screen::addPreference)
+        ListPreference(screen.context).apply {
+            key = PREF_LANG
+            title = "Titles language"
+            summary = "%s. Search matches the titles in this language (the app showed Arabic titles)."
+            entries = arrayOf("Arabic", "English", "French")
+            entryValues = arrayOf("ar", "en", "fr")
+            setDefaultValue(DEFAULT_LANG)
+            setOnPreferenceChangeListener { _, _ ->
+                poolCache = null
+                true
+            }
+        }.also(screen::addPreference)
         EditTextPreference(screen.context).apply {
             key = PREF_EMAIL
             title = "Email (optional, for login)"
@@ -124,7 +149,7 @@ class HiTV : Source() {
             .add("currentTime", time)
             .add("sign", sign)
             .add("aesKey", aesKey)
-            .add("lang", "en")
+            .add("lang", preferences.getString(PREF_LANG, DEFAULT_LANG) ?: DEFAULT_LANG)
             .add("clientType", "H5")
             .add("versionCode", VERSION_CODE)
             .add("deviceid", deviceId)
@@ -132,7 +157,11 @@ class HiTV : Source() {
             .add("timezone", "GMT+2")
             .add("Accept", "application/json, text/plain, */*")
             .add("User-Agent", UA)
-            .apply { if (!token.isNullOrBlank()) add("token", token) }
+            .apply {
+                val region = preferences.getString(PREF_REGION, DEFAULT_REGION) ?: DEFAULT_REGION
+                if (region.isNotEmpty() && region != "auto") add("X-Forwarded-For", region)
+                if (!token.isNullOrBlank()) add("token", token)
+            }
             .build()
     }
 
@@ -565,6 +594,12 @@ private val YEARS = arrayOf(
 )
 private const val VERSION_CODE = "32"
 private const val UA = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+private const val PREF_REGION = "region_ip"
+private const val PREF_LANG = "titles_lang"
+private const val DEFAULT_LANG = "ar"
+private const val DEFAULT_REGION = "188.54.10.20"
+private val REGION_NAMES = arrayOf("Saudi Arabia", "Indonesia", "Egypt", "Auto (my own network)")
+private val REGION_VALUES = arrayOf("188.54.10.20", "114.122.10.5", "41.130.12.34", "auto")
 private const val PREF_EMAIL = "email"
 private const val PREF_PASSWORD = "password"
 private const val PREF_TOKEN = "pasted_token"
