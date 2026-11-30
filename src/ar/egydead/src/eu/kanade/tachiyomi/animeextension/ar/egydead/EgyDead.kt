@@ -65,6 +65,13 @@ class EgyDead : Source() {
 
     override val supportsLatest = true
 
+    // The app's "open in WebView" button and its own requests take their headers from here. Without
+    // this they carry the app's default desktop Firefox UA, which Cloudflare never accepts from a
+    // Chromium WebView, so the check looped. Same device UA as every other request below.
+    override fun headersBuilder(): Headers.Builder = super.headersBuilder()
+        .set("User-Agent", userAgent)
+        .add("Referer", "$baseUrl/")
+
     // The app's own Cloudflare interceptor only looks when a page finishes loading and gives up
     // after 30 s, which loops on this site. This source solves the check itself (see
     // fetchClearance), so it uses the app client without that interceptor.
