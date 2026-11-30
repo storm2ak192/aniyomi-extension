@@ -1,6 +1,11 @@
 package eu.kanade.tachiyomi.animeextension.ar.egydead
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.webkit.CookieManager
 import android.webkit.WebSettings
+import android.webkit.WebView
 import androidx.preference.EditTextPreference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
@@ -14,6 +19,7 @@ import extensions.utils.Source
 import extensions.utils.get
 import extensions.utils.post
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -22,6 +28,10 @@ import kotlinx.serialization.json.contentOrNull
 import okhttp3.FormBody
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import kotlin.coroutines.resume
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 
@@ -35,14 +45,10 @@ import org.jsoup.nodes.Document
  */
 class EgyDead : Source() {
 
-    // The device's real WebView UA, so any solved cf_clearance is accepted.
-    // Chrome-style mobile UA built from the phone's WebView version: the stock WebView UA carries
-    // "; wv" and "Version/4.0", which Cloudflare's challenge treats as an embedded browser.
+    // The device's own WebView UA, untouched: the clearance is issued to this exact agent and
+    // every request reuses it. A rewritten Chrome-style UA did not clear the check (Anime3rb 17.10).
     private val userAgent: String by lazy {
-        val raw = try { WebSettings.getDefaultUserAgent(context) } catch (_: Throwable) { "" }
-        val android = Regex("Android (\\d+(?:\\.\\d+)*)").find(raw)?.groupValues?.get(1) ?: "10"
-        val chrome = Regex("Chrome/(\\d+)\\.").find(raw)?.groupValues?.get(1) ?: "158"
-        "Mozilla/5.0 (Linux; Android $android; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chrome.0.0.0 Mobile Safari/537.36"
+        runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(FALLBACK_USER_AGENT)
     }
 
     override val name = "EgyDead"
@@ -58,8 +64,17 @@ class EgyDead : Source() {
 
     override val supportsLatest = true
 
-    // The app's network.client already carries its Cloudflare interceptor; adding a second
-    // one doubles the bypass stall, so this source relies on the stock client.
+    // The app's own Cloudflare interceptor only looks when a page finishes loading and gives up
+    // after 30 s, which loops on this site. This source solves the check itself (see
+    // fetchClearance), so it uses the app client without that interceptor.
+    private val plainClient: OkHttpClient by lazy {
+        client.newBuilder().also { builder ->
+            builder.interceptors().removeAll { it.javaClass.name.endsWith("CloudflareInterceptor") }
+        }.build()
+    }
+
+    @Volatile
+    private var clearance: String? = null
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         EditTextPreference(screen.context).apply {
@@ -85,10 +100,92 @@ class EgyDead : Source() {
         .add("User-Agent", userAgent)
         .add("Accept-Language", "ar,en;q=0.9")
         .apply { referer?.let { add("Referer", it) } }
+        .apply { clearance?.let { add("Cookie", it) } }
         .build()
 
+    private fun isChallenge(response: Response): Boolean =
+        response.code in intArrayOf(403, 503) &&
+            (response.header("Server").orEmpty().contains("cloudflare", ignoreCase = true) ||
+                response.header("cf-mitigated") != null)
+
+    // GET or POST through the plain client; on a Cloudflare challenge, solve it in a WebView
+    // (the page's own check, same user agent) and retry once with the clearance cookie.
+    private suspend fun send(url: String, referer: String?, body: FormBody? = null): Response {
+        suspend fun once(): Response =
+            if (body == null) plainClient.get(url.toHttpUrl(), headers(referer))
+            else plainClient.post(url.toHttpUrl(), headers(referer), body)
+        var response = once()
+        if (isChallenge(response)) {
+            response.close()
+            val fresh = fetchClearance(url)
+            if (fresh != null) {
+                clearance = fresh
+                response = once()
+            } else {
+                clearance = null
+                response = once()
+            }
+        }
+        return response
+    }
+
+    private suspend fun fetchClearance(pageUrl: String): String? =
+        suspendCancellableCoroutine { cont ->
+            val handler = Handler(Looper.getMainLooper())
+            handler.post {
+                clearStaleCookies(pageUrl)
+                val webView = WebView(context)
+                var finished = false
+                fun finish(value: String?) {
+                    if (finished) return
+                    finished = true
+                    handler.removeCallbacksAndMessages(null)
+                    webView.stopLoading()
+                    webView.destroy()
+                    if (cont.isActive) cont.resume(value)
+                }
+                webView.settings.javaScriptEnabled = true
+                webView.settings.domStorageEnabled = true
+                webView.settings.userAgentString = userAgent
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.setAcceptCookie(true)
+                cookieManager.setAcceptThirdPartyCookies(webView, true)
+                val deadline = SystemClock.uptimeMillis() + 30_000
+                val poll = object : Runnable {
+                    override fun run() {
+                        if (finished) return
+                        val cookies = cookieManager.getCookie(pageUrl)
+                        when {
+                            cookies != null && cookies.contains("cf_clearance=") -> finish(cookies)
+                            SystemClock.uptimeMillis() > deadline -> finish(null)
+                            else -> handler.postDelayed(this, 500)
+                        }
+                    }
+                }
+                cont.invokeOnCancellation { handler.post { finish(null) } }
+                webView.loadUrl(pageUrl)
+                handler.postDelayed(poll, 800)
+            }
+        }
+
+    // A clearance issued for another user agent keeps the check looping, so old cookies go first.
+    private fun clearStaleCookies(pageUrl: String) {
+        val domain = pageUrl.toHttpUrlOrNull()?.host ?: return
+        val cookieManager = CookieManager.getInstance()
+        listOf("https://$domain", "https://www.$domain").forEach { url ->
+            cookieManager.getCookie(url)?.split(";")?.forEach { cookieStr ->
+                val name = cookieStr.substringBefore("=").trim()
+                if (name.isNotEmpty()) {
+                    cookieManager.setCookie(url, "$name=; Max-Age=0; path=/")
+                    cookieManager.setCookie(url, "$name=; Max-Age=0; path=/; domain=.$domain")
+                }
+            }
+        }
+        cookieManager.flush()
+    }
+
     private suspend fun getDoc(url: String, referer: String? = "$baseUrl/"): Document? = try {
-        val response = client.get(url.toHttpUrl(), headers(referer))
+        val response = send(url, referer)
         Jsoup.parse(response.body.string(), url)
     } catch (e: CancellationException) {
         throw e
@@ -100,7 +197,7 @@ class EgyDead : Source() {
     // Cloudflare challenge) instead of silently returning an empty list.
     private suspend fun getDocStrict(url: String, referer: String? = "$baseUrl/"): Document {
         val doc = try {
-            val response = client.get(url.toHttpUrl(), headers(referer))
+            val response = send(url, referer)
             if (!response.isSuccessful) {
                 throw Exception("EgyDead: the site answered HTTP ${response.code} (Cloudflare check or blocked). Open the source in WebView once, or set the site domain in the extension settings.")
             }
@@ -265,7 +362,7 @@ class EgyDead : Source() {
         val body = FormBody.Builder().add("View", "1").build()
         // Let network errors (including the app's Cloudflare bypass failure) propagate so the
         // app shows the real cause instead of a silent "no available video".
-        val response = client.post(watchUrl.toHttpUrl(), headers("$baseUrl/"), body)
+        val response = send(watchUrl, "$baseUrl/", body)
         val bodyText = response.body.string()
         if (!response.isSuccessful) {
             throw Exception("EgyDead: watch page answered HTTP ${response.code}")
@@ -299,6 +396,8 @@ class EgyDead : Source() {
     )
 
     companion object {
+        private const val FALLBACK_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
         private const val PREF_DOMAIN = "domain_override"
         private const val DEFAULT_DOMAIN = "https://tv11.egydead.live"
 
