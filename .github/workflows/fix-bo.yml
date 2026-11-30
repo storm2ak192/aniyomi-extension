@@ -1,7 +1,7 @@
 name: Fix build_others
 
-# One-shot helper: restores build_others.yml from the commit that added the FaselHD module
-# (the web-editor rewrite of it lost its indentation) and adds the module in place.
+# One-shot helper: restores build_others.yml from the FaselHD import commit (the web-editor
+# rewrite of it lost its indentation) and adds the FaselHD module in place.
 on:
   workflow_dispatch:
 
@@ -13,14 +13,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Restore and patch
         run: |
-          BASE=$(git log --format='%H %s' | grep -m1 'FaselHD: add extension module' | cut -d' ' -f1)
-          echo "base commit: $BASE"
-          git show "$BASE:.github/workflows/build_others.yml" > .github/workflows/build_others.yml
+          curl -sS -H "Authorization: Bearer ${{ github.token }}" \
+            "https://api.github.com/repos/storm2ak192/aniyomi-extension/contents/.github/workflows/build_others.yml?ref=0f2613d" \
+            | jq -r .content | base64 -d > .github/workflows/build_others.yml
+          wc -l .github/workflows/build_others.yml
           sed -i "s#      - 'src/ar/topcinema/\*\*'#      - 'src/ar/topcinema/**'\n      - 'src/ar/faselhd/**'#" .github/workflows/build_others.yml
           sed -i 's#all/moviebox:eu.kanade.tachiyomi.animeextension.all.moviebox"#all/moviebox:eu.kanade.tachiyomi.animeextension.all.moviebox ar/faselhd:eu.kanade.tachiyomi.animeextension.ar.faselhd"#' .github/workflows/build_others.yml
           rm -f .github/workflows/fix-bo.yml
