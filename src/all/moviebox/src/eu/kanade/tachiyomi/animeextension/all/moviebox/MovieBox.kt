@@ -1,0 +1,337 @@
+package eu.kanade.tachiyomi.animeextension.all.moviebox
+
+import androidx.preference.ListPreference
+import androidx.preference.PreferenceScreen
+import eu.kanade.tachiyomi.animesource.model.AnimeFilter
+import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+import eu.kanade.tachiyomi.animesource.model.AnimesPage
+import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.animesource.model.SEpisode
+import eu.kanade.tachiyomi.animesource.model.Track
+import eu.kanade.tachiyomi.animesource.model.Video
+import extensions.utils.Source
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Headers
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.util.TimeZone
+
+class MovieBox : Source() {
+
+    override val name = "MovieBox"
+    override val lang = "all"
+    override val baseUrl = "https://moviebox.ph"
+    override val supportsLatest = false
+
+    private val api = "https://h5-api.aoneroom.com/wefeed-h5api-bff"
+
+    // ============================== Settings ==============================
+
+    override fun setupPreferenceScreen(screen: PreferenceScreen) {
+        ListPreference(screen.context).apply {
+            key = PREF_REGION
+            title = "Region hint"
+            summary = "%s. Sends a country hint to MovieBox, like a VPN for the catalog. Default: Auto (your own network). The video server still decides by your real IP."
+            entries = REGION_NAMES
+            entryValues = REGION_VALUES
+            setDefaultValue("auto")
+        }.also(screen::addPreference)
+        ListPreference(screen.context).apply {
+            key = PREF_SUB
+            title = "Preferred subtitle language"
+            summary = "%s. Subtitles in this language are listed first."
+            entries = arrayOf("Arabic", "English", "French", "Spanish", "Turkish")
+            entryValues = arrayOf("ar", "en", "fr", "es", "tr")
+            setDefaultValue("ar")
+        }.also(screen::addPreference)
+    }
+
+    // ============================== Network ===============================
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun JsonObject.str(k: String) = this[k]?.takeIf { it !is JsonNull }?.jsonPrimitive?.contentOrNull
+    private fun JsonObject.obj(k: String) = this[k] as? JsonObject
+    private fun JsonObject.arr(k: String) = (this[k] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+
+    private val region: String
+        get() = preferences.getString(PREF_REGION, "auto") ?: "auto"
+
+    private fun baseHeaders(): Headers = Headers.Builder()
+        .add("User-Agent", UA)
+        .add("Accept", "application/json")
+        .add("Referer", "$baseUrl/")
+        .add("Origin", baseUrl)
+        .add("X-Client-Info", "{\"timezone\":\"${TimeZone.getDefault().id}\"}")
+        .add("X-Request-Lang", "en")
+        .apply { if (region != "auto" && region.isNotEmpty()) add("X-Forwarded-For", region) }
+        .build()
+
+    private fun saveToken(res: Response) {
+        val x = res.header("x-user") ?: return
+        val t = try {
+            json.parseToJsonElement(x).jsonObject.str("token")
+        } catch (e: Exception) {
+            null
+        }
+        if (!t.isNullOrBlank()) preferences.edit().putString(PREF_TOKEN, t).apply()
+    }
+
+    private fun token(): String {
+        val cached = preferences.getString(PREF_TOKEN, "").orEmpty()
+        if (cached.isNotBlank()) return cached
+        val req = Request.Builder().url("$api/home?host=moviebox.ph").headers(baseHeaders()).get().build()
+        client.newCall(req).execute().use { res ->
+            saveToken(res)
+            res.body.string()
+        }
+        return preferences.getString(PREF_TOKEN, "").orEmpty()
+    }
+
+    private fun send(build: (String) -> Request): JsonObject {
+        var tk = token()
+        repeat(2) { attempt ->
+            val text = client.newCall(build(tk)).execute().use { res ->
+                saveToken(res)
+                res.body.string()
+            }
+            val obj = try {
+                json.parseToJsonElement(text).jsonObject
+            } catch (e: Exception) {
+                throw Exception("MovieBox: unexpected answer from the server (${text.take(80)})")
+            }
+            val code = obj["code"]?.jsonPrimitive?.intOrNull ?: 0
+            if (code == 0) return obj
+            if (attempt == 0) {
+                preferences.edit().remove(PREF_TOKEN).apply()
+                tk = token()
+            } else {
+                throw Exception("MovieBox: ${obj.str("message") ?: "request failed"} (code $code)")
+            }
+        }
+        throw Exception("MovieBox: request failed")
+    }
+
+    private fun get(path: String): JsonObject = send { tk ->
+        Request.Builder().url("$api$path").headers(baseHeaders().newBuilder().add("Authorization", "Bearer $tk").build()).get().build()
+    }
+
+    private fun post(path: String, body: String): JsonObject = send { tk ->
+        Request.Builder().url("$api$path")
+            .headers(baseHeaders().newBuilder().add("Authorization", "Bearer $tk").build())
+            .post(body.toRequestBody("application/json".toMediaType())).build()
+    }
+
+    // ============================== Listings ==============================
+
+    private fun toAnime(o: JsonObject): SAnime? {
+        val id = o.str("subjectId") ?: return null
+        val dp = o.str("detailPath") ?: return null
+        val type = o["subjectType"]?.jsonPrimitive?.intOrNull ?: 1
+        var title = o.str("title") ?: return null
+        title = title.replace(Regex("\\s+S\\d+(-S?\\d+)?$"), "")
+        return SAnime.create().apply {
+            url = "$id|$dp|$type"
+            this.title = title
+            thumbnail_url = o.obj("cover")?.str("url")
+        }
+    }
+
+    private fun pageOf(list: List<JsonObject>, hasMore: Boolean): AnimesPage {
+        val seen = LinkedHashSet<String>()
+        val out = mutableListOf<SAnime>()
+        for (o in list) {
+            val a = toAnime(o) ?: continue
+            if (seen.add(a.url.substringBefore("|"))) out += a
+        }
+        return AnimesPage(out, hasMore)
+    }
+
+    private fun trending(tab: Int, page: Int): AnimesPage {
+        val d = get("/subject/trending?tabId=$tab&page=$page&perPage=24").obj("data")
+        val items = d?.arr("subjectList").orEmpty()
+        val more = d?.obj("pager")?.str("hasMore")?.toBooleanStrictOrNull() ?: (items.size >= 24)
+        return pageOf(items, more)
+    }
+
+    override suspend fun getPopularAnime(page: Int): AnimesPage = trending(0, page)
+
+    override suspend fun getLatestUpdates(page: Int): AnimesPage = AnimesPage(emptyList(), false)
+
+    private class BrowseFilter : AnimeFilter.Select<String>("Browse (when search is empty)", arrayOf("Trending", "Movies", "TV series", "Animation"))
+
+    override fun getFilterList() = AnimeFilterList(BrowseFilter())
+
+    override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
+        if (query.isBlank()) {
+            val sel = filters.filterIsInstance<BrowseFilter>().firstOrNull()?.state ?: 0
+            return trending(intArrayOf(0, 2, 5, 8)[sel], page)
+        }
+        val body = JsonObject(
+            mapOf(
+                "keyword" to kotlinx.serialization.json.JsonPrimitive(query.trim()),
+                "page" to kotlinx.serialization.json.JsonPrimitive(page),
+                "perPage" to kotlinx.serialization.json.JsonPrimitive(20),
+                "subjectType" to kotlinx.serialization.json.JsonPrimitive(0),
+            ),
+        ).toString()
+        val d = post("/subject/search", body).obj("data")
+        val items = d?.arr("items").orEmpty()
+        val more = d?.obj("pager")?.str("hasMore")?.toBooleanStrictOrNull() ?: false
+        return pageOf(items, more)
+    }
+
+    // ============================== Details ===============================
+
+    private fun detail(anime: SAnime): JsonObject {
+        val dp = anime.url.split("|").getOrNull(1).orEmpty()
+        return get("/detail?detailPath=$dp").obj("data") ?: throw Exception("MovieBox: title not found")
+    }
+
+    override suspend fun getAnimeDetails(anime: SAnime): SAnime {
+        val d = detail(anime)
+        val s = d.obj("subject") ?: return anime
+        return anime.apply {
+            title = s.str("title")?.replace(Regex("\\s+S\\d+(-S?\\d+)?$"), "") ?: title
+            description = buildString {
+                append(s.str("description").orEmpty())
+                s.str("imdbRatingValue")?.takeIf { it.isNotBlank() && it != "0" && it != "0.0" }?.let { append("\n\nIMDb: $it") }
+                s.str("releaseDate")?.takeIf { it.isNotBlank() }?.let { append("\nRelease: $it") }
+                s.str("countryName")?.takeIf { it.isNotBlank() }?.let { append("\nCountry: $it") }
+            }.trim()
+            thumbnail_url = s.obj("cover")?.str("url") ?: thumbnail_url
+            genre = s.str("genre")?.split(",")?.joinToString(", ") { it.trim() }
+            status = SAnime.UNKNOWN
+        }
+    }
+
+    override suspend fun getEpisodeList(anime: SAnime): List<SEpisode> {
+        val p = anime.url.split("|")
+        val id = p[0]
+        val dp = p[1]
+        val type = p.getOrNull(2)?.toIntOrNull() ?: 1
+        if (type == 1) {
+            return listOf(
+                SEpisode.create().apply {
+                    url = "$id|$dp|0|0"
+                    name = "Movie"
+                    episode_number = 1f
+                },
+            )
+        }
+        val seasons = detail(anime).obj("resource")?.arr("seasons").orEmpty()
+        val out = mutableListOf<SEpisode>()
+        var n = 0
+        val list = seasons.mapNotNull { s ->
+            val se = s["se"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            if (se <= 0) null else se to s
+        }.sortedBy { it.first }
+        for ((se, s) in list) {
+            val max = s["maxEp"]?.jsonPrimitive?.intOrNull ?: 0
+            val listed = s.str("allEp").orEmpty().split(",").mapNotNull { it.trim().toIntOrNull() }.sorted()
+            val eps = if (listed.isNotEmpty()) listed else (1..max).toList()
+            for (ep in eps) {
+                n++
+                out += SEpisode.create().apply {
+                    url = "$id|$dp|$se|$ep"
+                    name = "S$se E$ep"
+                    episode_number = n.toFloat()
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            out += SEpisode.create().apply {
+                url = "$id|$dp|1|1"
+                name = "S1 E1"
+                episode_number = 1f
+            }
+        }
+        return out.reversed()
+    }
+
+    // =============================== Videos ===============================
+
+    override suspend fun getHosterList(episode: SEpisode): List<Hoster> =
+        listOf(Hoster(hosterUrl = episode.url, hosterName = "MovieBox"))
+
+    override suspend fun getVideoList(hoster: Hoster): List<Video> {
+        val p = hoster.hosterUrl.split("|")
+        val id = p[0]
+        val dp = p[1]
+        val se = p[2]
+        val ep = p[3]
+        val domain = get("/media-player/get-domain").str("data")?.trimEnd('/')
+            ?: throw Exception("MovieBox: could not get the player server")
+        val referer = "$domain/spa/videoPlayPage/movies/$dp?id=$id&type=/movie/detail&detailSe=$se&detailEp=$ep&lang=en"
+        val play = send { tk ->
+            Request.Builder()
+                .url("$domain/wefeed-h5api-bff/subject/play?subjectId=$id&se=$se&ep=$ep&detailPath=$dp")
+                .headers(
+                    Headers.Builder()
+                        .add("User-Agent", UA)
+                        .add("Accept", "application/json")
+                        .add("X-Client-Info", "{\"timezone\":\"${TimeZone.getDefault().id}\"}")
+                        .add("X-Source", "")
+                        .add("Referer", referer)
+                        .add("Authorization", "Bearer $tk")
+                        .apply { if (region != "auto" && region.isNotEmpty()) add("X-Forwarded-For", region) }
+                        .build(),
+                ).get().build()
+        }.obj("data")
+        val streams = play?.arr("streams").orEmpty()
+        if (streams.isEmpty()) {
+            throw Exception("MovieBox: no stream for this episode (it may be region-limited or not available on the web). Try another Region hint in the extension settings.")
+        }
+        val pref = preferences.getString(PREF_SUB, "ar") ?: "ar"
+        val subs = try {
+            val first = streams.first()
+            val c = send { tk ->
+                Request.Builder()
+                    .url("$domain/wefeed-h5api-bff/subject/caption?format=${first.str("format") ?: "MP4"}&id=${first.str("id")}&subjectId=$id&detailPath=$dp")
+                    .headers(
+                        Headers.Builder().add("User-Agent", UA).add("Accept", "application/json")
+                            .add("X-Source", "").add("Referer", referer).add("Authorization", "Bearer $tk").build(),
+                    ).get().build()
+            }
+            c.obj("data")?.arr("captions").orEmpty().mapNotNull { o ->
+                val u = o.str("url") ?: return@mapNotNull null
+                o.str("lan").orEmpty() to Track(u, o.str("lanName") ?: o.str("lan") ?: "sub")
+            }.sortedBy { if (it.first == pref) 0 else 1 }.map { it.second }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val vh = Headers.Builder().add("User-Agent", UA).add("Referer", "$domain/")
+            .apply { if (region != "auto" && region.isNotEmpty()) add("X-Forwarded-For", region) }
+            .build()
+        return streams.mapNotNull { s ->
+            val u = s.str("url") ?: return@mapNotNull null
+            val h = s.str("resolutions")?.toIntOrNull()
+            Video(
+                videoUrl = u,
+                videoTitle = if (h != null) "${h}p" else "MP4",
+                resolution = h,
+                headers = vh,
+                subtitleTracks = subs,
+            )
+        }.sortedByDescending { it.resolution ?: 0 }
+    }
+}
+
+private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+private const val PREF_TOKEN = "guest_token"
+private const val PREF_REGION = "region_ip"
+private const val PREF_SUB = "sub_lang"
+private val REGION_NAMES = arrayOf("Auto (my own network)", "Saudi Arabia", "Indonesia", "Egypt", "United States")
+private val REGION_VALUES = arrayOf("auto", "188.54.10.20", "114.122.10.5", "41.130.12.34", "8.8.8.8")
