@@ -284,7 +284,6 @@ class FaselHD : Source() {
             genre = doc.select("#singleList a[href*=genres]").joinToString(", ") { it.text().trim() }
                 .ifBlank { null }
                 ?: genre
-            year = (YEAR.find(info)?.groupValues?.get(1))?.toIntOrNull() ?: year
             status = when {
                 isMovie -> SAnime.COMPLETED
                 info.contains("مكتمل") -> SAnime.COMPLETED
