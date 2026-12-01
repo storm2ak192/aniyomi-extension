@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.HttpServer
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
@@ -65,6 +66,9 @@ class EgyDead : Source() {
 
     override val supportsLatest = true
 
+    // Local HTTP server so an episode can be opened in an external player.
+    override fun createHttpServer(): HttpServer? = HttpServer()
+
     // The app's "open in WebView" button and its own requests take their headers from here. Without
     // this they carry the app's default desktop Firefox UA, which Cloudflare never accepts from a
     // Chromium WebView, so the check looped. Same device UA as every other request below.
@@ -74,15 +78,12 @@ class EgyDead : Source() {
 
     // The app's own Cloudflare interceptor only looks when a page finishes loading and gives up
     // after 30 s, which loops on this site. This source solves the check itself (see
-    // fetchClearance), so it uses the app client without that interceptor.
+    // webViewCookies), so it uses the app client without that interceptor.
     private val plainClient: OkHttpClient by lazy {
         client.newBuilder().also { builder ->
             builder.interceptors().removeAll { it.javaClass.name.endsWith("CloudflareInterceptor") }
         }.build()
     }
-
-    @Volatile
-    private var clearance: String? = null
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         EditTextPreference(screen.context).apply {
@@ -104,11 +105,17 @@ class EgyDead : Source() {
 
     // =============================== Network ==============================
 
-    private fun headers(referer: String? = null): Headers = Headers.Builder()
+    // Cookies the app's own WebView screen left for this site (cf_clearance and friends). The
+    // extension runs no browser of its own: the user passes the check once through "Open in
+    // WebView" and every request here reuses those cookies with the same user agent.
+    private fun webViewCookies(url: String): String? =
+        runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    private fun headers(url: String, referer: String? = null): Headers = Headers.Builder()
         .add("User-Agent", userAgent)
         .add("Accept-Language", "ar,en;q=0.9")
         .apply { referer?.let { add("Referer", it) } }
-        .apply { clearance?.let { add("Cookie", it) } }
+        .apply { webViewCookies(url)?.let { add("Cookie", it) } }
         .build()
 
     private fun isChallenge(response: Response): Boolean =
@@ -116,81 +123,9 @@ class EgyDead : Source() {
             (response.header("Server").orEmpty().contains("cloudflare", ignoreCase = true) ||
                 response.header("cf-mitigated") != null)
 
-    // GET or POST through the plain client; on a Cloudflare challenge, solve it in a WebView
-    // (the page's own check, same user agent) and retry once with the clearance cookie.
-    private suspend fun send(url: String, referer: String?, body: FormBody? = null): Response {
-        suspend fun once(): Response =
-            if (body == null) plainClient.get(url.toHttpUrl(), headers(referer), CacheControl.FORCE_NETWORK, false)
-            else plainClient.post(url.toHttpUrl(), headers(referer), body, false)
-        var response = once()
-        if (isChallenge(response)) {
-            response.close()
-            val fresh = fetchClearance(url)
-            if (fresh != null) {
-                clearance = fresh
-                response = once()
-            } else {
-                clearance = null
-                response = once()
-            }
-        }
-        return response
-    }
-
-    private suspend fun fetchClearance(pageUrl: String): String? =
-        suspendCancellableCoroutine { cont ->
-            val handler = Handler(Looper.getMainLooper())
-            handler.post {
-                clearStaleCookies(pageUrl)
-                val webView = WebView(context)
-                var finished = false
-                fun finish(value: String?) {
-                    if (finished) return
-                    finished = true
-                    handler.removeCallbacksAndMessages(null)
-                    webView.stopLoading()
-                    webView.destroy()
-                    if (cont.isActive) cont.resume(value)
-                }
-                webView.settings.javaScriptEnabled = true
-                webView.settings.domStorageEnabled = true
-                webView.settings.userAgentString = userAgent
-                val cookieManager = CookieManager.getInstance()
-                cookieManager.setAcceptCookie(true)
-                cookieManager.setAcceptThirdPartyCookies(webView, true)
-                val deadline = SystemClock.uptimeMillis() + 30_000
-                val poll = object : Runnable {
-                    override fun run() {
-                        if (finished) return
-                        val cookies = cookieManager.getCookie(pageUrl)
-                        when {
-                            cookies != null && cookies.contains("cf_clearance=") -> finish(cookies)
-                            SystemClock.uptimeMillis() > deadline -> finish(null)
-                            else -> handler.postDelayed(this, 500)
-                        }
-                    }
-                }
-                cont.invokeOnCancellation { handler.post { finish(null) } }
-                webView.loadUrl(pageUrl)
-                handler.postDelayed(poll, 800)
-            }
-        }
-
-    // A clearance issued for another user agent keeps the check looping, so old cookies go first.
-    private fun clearStaleCookies(pageUrl: String) {
-        val domain = pageUrl.toHttpUrlOrNull()?.host ?: return
-        val cookieManager = CookieManager.getInstance()
-        listOf("https://$domain", "https://www.$domain").forEach { url ->
-            cookieManager.getCookie(url)?.split(";")?.forEach { cookieStr ->
-                val name = cookieStr.substringBefore("=").trim()
-                if (name.isNotEmpty()) {
-                    cookieManager.setCookie(url, "$name=; Max-Age=0; path=/")
-                    cookieManager.setCookie(url, "$name=; Max-Age=0; path=/; domain=.$domain")
-                }
-            }
-        }
-        cookieManager.flush()
-    }
+    private suspend fun send(url: String, referer: String?, body: FormBody? = null): Response =
+        if (body == null) plainClient.get(url.toHttpUrl(), headers(url, referer), CacheControl.FORCE_NETWORK, false)
+        else plainClient.post(url.toHttpUrl(), headers(url, referer), body, false)
 
     private suspend fun getDoc(url: String, referer: String? = "$baseUrl/"): Document? = try {
         val response = send(url, referer)
