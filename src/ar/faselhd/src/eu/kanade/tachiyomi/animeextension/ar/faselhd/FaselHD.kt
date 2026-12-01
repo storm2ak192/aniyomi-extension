@@ -22,6 +22,7 @@ import extensions.utils.Source
 import extensions.utils.get
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -108,10 +109,7 @@ class FaselHD : Source() {
         .apply { clearance?.let { add("Cookie", it) } }
         .build()
 
-    private fun isChallenge(response: Response): Boolean =
-        response.code in intArrayOf(403, 503) &&
-            (response.header("Server").orEmpty().contains("cloudflare", ignoreCase = true) ||
-                response.header("cf-mitigated") != null)
+    private fun isChallenge(response: Response): Boolean = response.code in intArrayOf(403, 429, 503)
 
     private suspend fun send(url: String, referer: String?): Response {
         suspend fun once(): Response =
@@ -180,11 +178,68 @@ class FaselHD : Source() {
         cookieManager.flush()
     }
 
+    /**
+     * Loads the page in a WebView, lets the site's check run, and returns the page HTML once it
+     * shows real content. Gives up after 40 seconds.
+     */
+    private suspend fun webViewHtml(pageUrl: String): String? =
+        suspendCancellableCoroutine { cont ->
+            val handler = Handler(Looper.getMainLooper())
+            handler.post {
+                val webView = WebView(context)
+                var finished = false
+                fun finish(value: String?) {
+                    if (finished) return
+                    finished = true
+                    handler.removeCallbacksAndMessages(null)
+                    webView.stopLoading()
+                    webView.destroy()
+                    if (cont.isActive) cont.resume(value)
+                }
+                webView.settings.javaScriptEnabled = true
+                webView.settings.domStorageEnabled = true
+                webView.settings.userAgentString = userAgent
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.setAcceptCookie(true)
+                cookieManager.setAcceptThirdPartyCookies(webView, true)
+                val deadline = SystemClock.uptimeMillis() + 40_000
+                val poll = object : Runnable {
+                    override fun run() {
+                        if (finished) return
+                        webView.evaluateJavascript(
+                            "(function(){return document.title+'\\u0001'+document.documentElement.outerHTML})()",
+                        ) { raw ->
+                            val text = runCatching {
+                                Json.parseToJsonElement(raw).jsonPrimitive.content
+                            }.getOrNull().orEmpty()
+                            val title = text.substringBefore('\u0001')
+                            val html = text.substringAfter('\u0001', "")
+                            val blocked = title.contains("Just a moment", ignoreCase = true) ||
+                                title.contains("Attention Required", ignoreCase = true) ||
+                                title.contains("Access denied", ignoreCase = true) ||
+                                title.startsWith("403")
+                            if (!finished) {
+                                when {
+                                    !blocked && html.length > 4000 && html.contains("</body>") -> finish(html)
+                                    SystemClock.uptimeMillis() > deadline -> finish(null)
+                                    else -> handler.postDelayed(this, 700)
+                                }
+                            }
+                        }
+                    }
+                }
+                cont.invokeOnCancellation { handler.post { finish(null) } }
+                webView.loadUrl(pageUrl)
+                handler.postDelayed(poll, 1500)
+            }
+        }
+
     private suspend fun getDoc(url: String, referer: String? = "$baseUrl/"): Document? {
         return try {
             val response = send(url, referer)
             if (!response.isSuccessful) {
-                null
+                response.close()
+                webViewHtml(url)?.let { Jsoup.parse(it, url) }
             } else {
                 Jsoup.parse(response.body.string(), url)
             }
@@ -199,12 +254,19 @@ class FaselHD : Source() {
         val doc = try {
             val response = send(url, referer)
             if (!response.isSuccessful) {
-                throw Exception(
-                    "FaselHD: the site answered HTTP ${response.code}. " +
-                        "Try another domain in the extension settings.",
-                )
+                val code = response.code
+                response.close()
+                // The plain client is still refused: load the page in the app's own browser
+                // and read the HTML from it.
+                val html = webViewHtml(url)
+                    ?: throw Exception(
+                        "FaselHD: the site answered HTTP $code. " +
+                            "Try another domain in the extension settings.",
+                    )
+                Jsoup.parse(html, url)
+            } else {
+                Jsoup.parse(response.body.string(), url)
             }
-            Jsoup.parse(response.body.string(), url)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
