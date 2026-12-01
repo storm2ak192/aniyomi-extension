@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.HttpServer
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Track
@@ -27,6 +28,10 @@ import okhttp3.Response
 import java.util.TimeZone
 
 class MovieBox : Source() {
+
+    // Local HTTP server so an episode can be opened in an external player.
+    override fun createHttpServer(): HttpServer? = HttpServer()
+
 
     override val name = "MovieBox"
     override val lang = "all"
@@ -336,3 +341,4 @@ private const val PREF_REGION = "region_ip"
 private const val PREF_SUB = "sub_lang"
 private val REGION_NAMES = arrayOf("Auto (my own network)", "Saudi Arabia", "Indonesia", "Egypt", "United States")
 private val REGION_VALUES = arrayOf("auto", "188.54.10.20", "114.122.10.5", "41.130.12.34", "8.8.8.8")
+
