@@ -5,6 +5,7 @@ import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.HttpServer
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
@@ -29,6 +30,10 @@ import org.jsoup.nodes.Element
  * Stream resolution from those embeds lives in TopCinemaExtractors.
  */
 class TopCinema : Source() {
+
+    // Local HTTP server so an episode can be opened in an external player.
+    override fun createHttpServer(): HttpServer? = HttpServer()
+
 
     private val userAgent =
         "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36"
@@ -277,3 +282,4 @@ class TopCinema : Source() {
         )
     }
 }
+
