@@ -4,12 +4,15 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceResponse
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.preference.EditTextPreference
 import androidx.preference.PreferenceScreen
+import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
@@ -98,6 +101,22 @@ class FaselHD : Source() {
                 ok
             }
         }.also(screen::addPreference)
+
+        SwitchPreferenceCompat(screen.context).apply {
+            key = PREF_BLOCK_ADS
+            title = "حظر الإعلانات والنوافذ المنبثقة"
+            summary = "داخل متصفح الإضافة (WebView): يمنع الإعلانات وأي نافذة جديدة أو انتقال لموقع آخر"
+            setDefaultValue(true)
+        }.also(screen::addPreference)
+    }
+
+    private val blockAds: Boolean
+        get() = preferences.getBoolean(PREF_BLOCK_ADS, true)
+
+    private fun hostAllowed(host: String?): Boolean {
+        val h = host?.lowercase() ?: return false
+        val own = runCatching { baseUrl.toHttpUrl().host.removePrefix("www.") }.getOrDefault("faselhd.cc")
+        return ALLOWED_HOSTS.any { h == it || h.endsWith(".$it") } || h == own || h.endsWith(".$own")
     }
 
     // =============================== Network ==============================
@@ -182,7 +201,7 @@ class FaselHD : Source() {
      * Loads the page in a WebView, lets the site's check run, and returns the page HTML once it
      * shows real content. Gives up after 40 seconds.
      */
-    private suspend fun webViewHtml(pageUrl: String): String? =
+    private suspend fun webViewHtml(pageUrl: String, needItems: Boolean = false): String? =
         suspendCancellableCoroutine { cont ->
             val handler = Handler(Looper.getMainLooper())
             handler.post {
@@ -199,10 +218,42 @@ class FaselHD : Source() {
                 webView.settings.javaScriptEnabled = true
                 webView.settings.domStorageEnabled = true
                 webView.settings.userAgentString = userAgent
+                val block = blockAds
+                webView.settings.setSupportMultipleWindows(false)
+                webView.settings.javaScriptCanOpenWindowsAutomatically = false
+                webView.webChromeClient = object : WebChromeClient() {
+                    // A page asking for a new window or tab never gets one.
+                    override fun onCreateWindow(
+                        view: WebView?,
+                        isDialog: Boolean,
+                        isUserGesture: Boolean,
+                        resultMsg: android.os.Message?,
+                    ): Boolean = false
+                }
+                webView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val target = request?.url ?: return false
+                        // Redirects to other sites (ad pages) are dropped.
+                        return block && request.isForMainFrame && !hostAllowed(target.host)
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): WebResourceResponse? {
+                        val host = request?.url?.host
+                        return if (block && !hostAllowed(host)) {
+                            WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                        } else {
+                            null
+                        }
+                    }
+                }
                 val cookieManager = CookieManager.getInstance()
                 cookieManager.setAcceptCookie(true)
                 cookieManager.setAcceptThirdPartyCookies(webView, true)
-                val deadline = SystemClock.uptimeMillis() + 40_000
+                val started = SystemClock.uptimeMillis()
+                val deadline = started + 40_000
                 val poll = object : Runnable {
                     override fun run() {
                         if (finished) return
@@ -220,7 +271,11 @@ class FaselHD : Source() {
                                 title.startsWith("403")
                             if (!finished) {
                                 when {
-                                    !blocked && html.length > 4000 && html.contains("</body>") -> finish(html)
+                                    !blocked && html.length > 4000 && html.contains("</body>") &&
+                                        (!needItems || html.contains("postDiv") || html.contains("blockMovie")) -> finish(html)
+                                    // A search with no hits is a real page without items: stop waiting.
+                                    needItems && !blocked && html.length > 4000 && html.contains("</body>") &&
+                                        SystemClock.uptimeMillis() > started + 15_000 -> finish(html)
                                     SystemClock.uptimeMillis() > deadline -> finish(null)
                                     else -> handler.postDelayed(this, 700)
                                 }
@@ -281,6 +336,17 @@ class FaselHD : Source() {
         return doc
     }
 
+    /**
+     * A list or search page. When the plain request comes back without any items (a check page
+     * answered with HTTP 200), the page is read again through the WebView.
+     */
+    private suspend fun getListDoc(url: String): Document {
+        val doc = getDocStrict(url)
+        if (doc.select("div.postDiv, div.blockMovie").isNotEmpty()) return doc
+        val html = webViewHtml(url, needItems = true) ?: return doc
+        return Jsoup.parse(html, url)
+    }
+
     private fun abs(path: String): String =
         if (path.startsWith("http")) path else baseUrl + "/" + path.trimStart('/')
 
@@ -307,10 +373,10 @@ class FaselHD : Source() {
     }
 
     override suspend fun getPopularAnime(page: Int): AnimesPage =
-        getDocStrict("$baseUrl/movies/page/$page").toAnimesPage(page)
+        getListDoc("$baseUrl/movies/page/$page").toAnimesPage(page)
 
     override suspend fun getLatestUpdates(page: Int): AnimesPage =
-        getDocStrict("$baseUrl/most_recent/page/$page").toAnimesPage(page)
+        getListDoc("$baseUrl/most_recent/page/$page").toAnimesPage(page)
 
     override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
         val doc = if (query.isNotBlank()) {
@@ -321,11 +387,11 @@ class FaselHD : Source() {
                 .addQueryParameter("s", query.trim())
                 .build()
                 .toString()
-            getDocStrict(searchUrl)
+            getListDoc(searchUrl)
         } else {
             val index = filters.filterIsInstance<SectionFilter>().firstOrNull()?.state ?: 0
             val section = SECTIONS.getOrNull(index)?.path ?: SECTIONS[0].path
-            getDocStrict("$baseUrl/$section/page/$page")
+            getListDoc("$baseUrl/$section/page/$page")
         }
         return doc.toAnimesPage(page)
     }
@@ -568,6 +634,12 @@ class FaselHD : Source() {
             "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/158.0.0.0 Mobile Safari/537.36"
         private const val PREF_DOMAIN = "domain_override"
+        private const val PREF_BLOCK_ADS = "block_ads"
+        private val ALLOWED_HOSTS = listOf(
+            "faselhd.cc", "faselhdcdn.com", "cloudflare.com", "cloudflareinsights.com",
+            "gstatic.com", "google.com", "googleapis.com", "recaptcha.net", "hcaptcha.com",
+            "jsdelivr.net", "unpkg.com",
+        )
         private const val DEFAULT_DOMAIN = "https://www.faselhd.cc"
 
         private val EPISODE_WORD = Regex("الحلقة")
