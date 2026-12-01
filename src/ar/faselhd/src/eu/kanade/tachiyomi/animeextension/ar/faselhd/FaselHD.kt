@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.HttpServer
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
@@ -239,7 +240,7 @@ class FaselHD : Source() {
                     ?.takeIf { it.startsWith("http") }
             }
         }.distinctBy { it.url }
-        val hasNext = select("a[href$=\"/page/${page + 1}\"]").isNotEmpty()
+        val hasNext = select("a[href*=\"/page/${page + 1}\"]").isNotEmpty()
         return AnimesPage(items, hasNext)
     }
 
@@ -251,10 +252,11 @@ class FaselHD : Source() {
 
     override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
         val doc = if (query.isNotBlank()) {
+            // The site's own search is /?s=<q> (page N: /page/N?s=<q>). The /search/<q> path
+            // ignores the query and returns the latest additions.
             val searchUrl = baseUrl.toHttpUrl().newBuilder()
-                .addPathSegment("search")
-                .addPathSegment(query.trim())
-                .addPathSegments("page/$page")
+                .apply { if (page > 1) addPathSegments("page/$page") }
+                .addQueryParameter("s", query.trim())
                 .build()
                 .toString()
             getDocStrict(searchUrl)
@@ -265,6 +267,9 @@ class FaselHD : Source() {
         }
         return doc.toAnimesPage(page)
     }
+
+    // Local HTTP server so an episode can be opened in an external player.
+    override fun createHttpServer(): HttpServer? = HttpServer()
 
     // =============================== Details ==============================
 
