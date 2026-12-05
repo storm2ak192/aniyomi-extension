@@ -76,10 +76,19 @@ class YouTube : Source() {
         return out
     }
 
-    private fun JsonElement.firstContinuation(): String? =
+    private fun JsonElement.firstContinuation(): String? {
         collect(setOf("continuationItemRenderer")).firstNotNullOfOrNull { (_, o) ->
             o.obj("continuationEndpoint")?.obj("continuationCommand")?.str("token")
+        }?.let { return it }
+        // Newer layouts: continuationItemViewModel > ... > continuationCommand > token
+        var token: String? = null
+        collect(setOf("continuationItemViewModel")).forEach { (_, o) ->
+            o.collect(setOf("continuationCommand")).forEach { (_, c) ->
+                c.str("token")?.let { token = it }
+            }
         }
+        return token
+    }
 
     private fun JsonElement.lastImage(): String? {
         var found: String? = null
@@ -237,7 +246,7 @@ class YouTube : Source() {
         val thumb = this["contentImage"]?.lastImage()
         return when (type) {
             "LOCKUP_CONTENT_TYPE_VIDEO" -> videoAnime(id, title, thumb)
-            "LOCKUP_CONTENT_TYPE_PLAYLIST" -> if (id.startsWith("RD")) null else playlistAnime(id, title, thumb)
+            "LOCKUP_CONTENT_TYPE_PLAYLIST", "LOCKUP_CONTENT_TYPE_COURSE" -> if (id.startsWith("RD")) null else playlistAnime(id, title, thumb)
             else -> null
         }
     }
@@ -297,11 +306,21 @@ class YouTube : Source() {
             val response = webCall("browse") {
                 if (token != null) put("continuation", token!!) else put("browseId", "VL$id")
             }
-            response.collect(setOf("playlistVideoRenderer")).forEach { (_, o) ->
-                val videoId = o.str("videoId") ?: return@forEach
-                val title = o["title"].text() ?: return@forEach
-                // Hidden/deleted entries have no length; keep only playable ones.
-                if (o.str("isPlayable") == "false") return@forEach
+            val before = episodes.size
+            response.collect(setOf("playlistVideoRenderer", "lockupViewModel")).forEach { (kind, o) ->
+                val videoId: String
+                val title: String
+                if (kind == "playlistVideoRenderer") {
+                    videoId = o.str("videoId") ?: return@forEach
+                    title = o["title"].text() ?: return@forEach
+                    // Hidden/deleted entries are not playable.
+                    if (o.str("isPlayable") == "false") return@forEach
+                } else {
+                    if (o.str("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return@forEach
+                    videoId = o.str("contentId") ?: return@forEach
+                    title = o.obj("metadata")?.obj("lockupMetadataViewModel")?.get("title").text() ?: return@forEach
+                }
+                if (episodes.any { it.url == videoId }) return@forEach
                 episodes += SEpisode.create().apply {
                     url = videoId
                     name = title
@@ -310,7 +329,8 @@ class YouTube : Source() {
                     preview_url = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
                 }
             }
-            token = response.firstContinuation()
+            val gained = episodes.size - before
+            token = if (gained > 0) response.firstContinuation() else null
             pages++
         } while (token != null && pages < 40)
 
