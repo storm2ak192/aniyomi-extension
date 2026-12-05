@@ -6,7 +6,7 @@ plugins {
 
 extension {
     name = "YouTube"
-    versionCode = 2
+    versionCode = 3
     contentWarning = ContentWarning.SAFE
 }
 
@@ -17,3 +17,4 @@ android {
         }
     }
 }
+
