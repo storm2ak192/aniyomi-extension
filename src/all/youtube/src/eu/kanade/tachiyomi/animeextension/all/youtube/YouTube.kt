@@ -352,50 +352,68 @@ class YouTube : Source() {
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
         val videoId = hoster.hosterUrl.substringAfterLast("/").substringAfter("v=").substringBefore("&")
-        val p = player(videoId)
 
-        val status = p.obj("playabilityStatus")
-        if (status?.str("status") != "OK") {
-            val reason = status?.str("reason") ?: status?.obj("errorScreen")?.get("playerErrorMessageRenderer")?.obj()?.get("reason").text()
-            throw Exception(reason ?: "YouTube refused to play this video (${status?.str("status")})")
-        }
+        // Both clients are asked and whatever each one returns is kept. YouTube refuses one
+        // client on some networks while the other still answers, so a refusal must never hide
+        // the other client's streams.
+        data class Found(val url: String, val title: String, val resolution: Int, val userAgent: String)
 
-        val tracks = captionTracks(p)
-        val videos = mutableListOf<Video>()
-        val streaming = p.obj("streamingData")
+        val found = mutableListOf<Found>()
+        val failures = mutableListOf<String>()
+        var captions: List<Track> = emptyList()
 
-        streaming?.str("hlsManifestUrl")?.let { hls ->
-            videos += Video(
-                videoUrl = hls,
-                videoTitle = "YouTube Auto (HLS, up to 1080p)",
-                resolution = 1080,
-                headers = Headers.headersOf("User-Agent", IOS_UA),
-                subtitleTracks = tracks,
-            )
-        }
-
-        // Plain 360p MP4 as a fallback, from a second client; failure here is not fatal.
+        // 1) ANDROID_VR: plain MP4 with the audio muxed in, no HLS involved.
         runCatching {
-            val vr = innerTube("player", androidVrClient(), ANDROID_VR_UA) {
+            val response = innerTube("player", androidVrClient(), ANDROID_VR_UA) {
                 put("videoId", videoId)
                 put("contentCheckOk", true)
                 put("racyCheckOk", true)
             }
-            vr.obj("streamingData")?.arr("formats")?.mapNotNull { it.obj() }?.forEach { f ->
+            val status = response.obj("playabilityStatus")
+            if (status?.str("status") != "OK") {
+                failures += "VR: " + (status?.str("reason") ?: status?.str("status") ?: "no status")
+                return@runCatching
+            }
+            response.obj("streamingData")?.arr("formats")?.mapNotNull { it.obj() }.orEmpty().forEach { f ->
                 val url = f.str("url") ?: return@forEach
                 val height = f.str("height")?.toIntOrNull() ?: 360
-                videos += Video(
-                    videoUrl = url,
-                    videoTitle = "YouTube ${height}p (MP4)",
-                    resolution = height,
-                    headers = Headers.headersOf("User-Agent", ANDROID_VR_UA),
-                    subtitleTracks = tracks,
-                )
+                found += Found(url, "YouTube ${height}p (MP4)", height, ANDROID_VR_UA)
             }
+            if (captions.isEmpty()) captions = captionTracks(response)
+        }.onFailure { failures += "VR: " + (it.message ?: it.javaClass.simpleName) }
+
+        // 2) IOS: HLS up to 1080p, and YouTube's own caption tracks.
+        runCatching {
+            val response = player(videoId)
+            val status = response.obj("playabilityStatus")
+            if (status?.str("status") != "OK") {
+                val reason = status?.str("reason")
+                    ?: status?.obj("errorScreen")?.get("playerErrorMessageRenderer")?.obj()?.get("reason").text()
+                failures += "iOS: " + (reason ?: status?.str("status") ?: "no status")
+                return@runCatching
+            }
+            captions = captionTracks(response)
+            response.obj("streamingData")?.str("hlsManifestUrl")?.let { hls ->
+                found += Found(hls, "YouTube Auto (HLS, up to 1080p)", 1080, IOS_UA)
+            }
+        }.onFailure { failures += "iOS: " + (it.message ?: it.javaClass.simpleName) }
+
+        if (found.isEmpty()) {
+            throw Exception(
+                "YouTube returned no playable stream" +
+                    if (failures.isEmpty()) "" else ": " + failures.joinToString("; "),
+            )
         }
 
-        if (videos.isEmpty()) throw Exception("No playable stream returned by YouTube for this video")
-        return videos
+        return found.map {
+            Video(
+                videoUrl = it.url,
+                videoTitle = it.title,
+                resolution = it.resolution,
+                headers = Headers.headersOf("User-Agent", it.userAgent),
+                subtitleTracks = captions,
+            )
+        }
     }
 
     // =============================== Captions =============================
@@ -450,3 +468,4 @@ class YouTube : Source() {
         const val WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
 }
+
