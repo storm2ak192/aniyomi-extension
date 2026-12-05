@@ -138,12 +138,12 @@ class YouTube : Source() {
 
     private suspend fun innerTube(
         endpoint: String,
-        client: JsonObject,
+        clientCtx: JsonObject,
         userAgent: String,
         build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
     ): JsonObject {
         val body = buildJsonObject {
-            put("context", buildJsonObject { put("client", client) })
+            put("context", buildJsonObject { put("client", clientCtx) })
             build()
         }
         val url = "$baseUrl/youtubei/v1/$endpoint?prettyPrint=false".toHttpUrl()
