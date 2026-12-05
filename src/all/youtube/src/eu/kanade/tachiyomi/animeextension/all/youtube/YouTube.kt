@@ -355,12 +355,14 @@ class YouTube : Source() {
 
         // Both clients are asked and whatever each one returns is kept. YouTube refuses one
         // client on some networks while the other still answers, so a refusal must never hide
-        // the other client's streams.
+        // the other client's streams. Each attempt leaves a short note, and when nothing at all
+        // comes back those notes are shown as a picker entry instead of an error the app hides.
         data class Found(val url: String, val title: String, val resolution: Int, val userAgent: String)
 
         val found = mutableListOf<Found>()
-        val failures = mutableListOf<String>()
         var captions: List<Track> = emptyList()
+        var iosNote = "not tried"
+        var vrNote = "not tried"
 
         // 1) ANDROID_VR: plain MP4 with the audio muxed in, no HLS involved.
         runCatching {
@@ -371,16 +373,18 @@ class YouTube : Source() {
             }
             val status = response.obj("playabilityStatus")
             if (status?.str("status") != "OK") {
-                failures += "VR: " + (status?.str("reason") ?: status?.str("status") ?: "no status")
+                vrNote = "refused: " + (status?.str("reason") ?: status?.str("status") ?: "no status")
                 return@runCatching
             }
-            response.obj("streamingData")?.arr("formats")?.mapNotNull { it.obj() }.orEmpty().forEach { f ->
+            val formats = response.obj("streamingData")?.arr("formats")?.mapNotNull { it.obj() }.orEmpty()
+            formats.forEach { f ->
                 val url = f.str("url") ?: return@forEach
                 val height = f.str("height")?.toIntOrNull() ?: 360
                 found += Found(url, "YouTube ${height}p (MP4)", height, ANDROID_VR_UA)
             }
+            vrNote = "ok, ${formats.size} mp4"
             if (captions.isEmpty()) captions = captionTracks(response)
-        }.onFailure { failures += "VR: " + (it.message ?: it.javaClass.simpleName) }
+        }.onFailure { vrNote = "failed: " + (it.message ?: it.javaClass.simpleName) }
 
         // 2) IOS: HLS up to 1080p, and YouTube's own caption tracks.
         runCatching {
@@ -389,19 +393,29 @@ class YouTube : Source() {
             if (status?.str("status") != "OK") {
                 val reason = status?.str("reason")
                     ?: status?.obj("errorScreen")?.get("playerErrorMessageRenderer")?.obj()?.get("reason").text()
-                failures += "iOS: " + (reason ?: status?.str("status") ?: "no status")
+                iosNote = "refused: " + (reason ?: status?.str("status") ?: "no status")
                 return@runCatching
             }
             captions = captionTracks(response)
-            response.obj("streamingData")?.str("hlsManifestUrl")?.let { hls ->
+            val hls = response.obj("streamingData")?.str("hlsManifestUrl")
+            if (hls != null) {
                 found += Found(hls, "YouTube Auto (HLS, up to 1080p)", 1080, IOS_UA)
+                iosNote = "ok, hls"
+            } else {
+                iosNote = "ok, no hls manifest"
             }
-        }.onFailure { failures += "iOS: " + (it.message ?: it.javaClass.simpleName) }
+        }.onFailure { iosNote = "failed: " + (it.message ?: it.javaClass.simpleName) }
 
         if (found.isEmpty()) {
-            throw Exception(
-                "YouTube returned no playable stream" +
-                    if (failures.isEmpty()) "" else ": " + failures.joinToString("; "),
+            // Diagnostic entry: the app shows this as a pickable quality, so the reason is visible
+            // on the device without a log. Replaced by real streams as soon as one is returned.
+            return listOf(
+                Video(
+                    videoUrl = "https://www.youtube.com/watch?v=$videoId",
+                    videoTitle = "DIAG iOS $iosNote | VR $vrNote".take(200),
+                    resolution = 0,
+                    headers = Headers.headersOf("User-Agent", IOS_UA),
+                ),
             )
         }
 
