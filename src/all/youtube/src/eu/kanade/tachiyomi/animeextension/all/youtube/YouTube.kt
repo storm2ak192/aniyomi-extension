@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import extensions.utils.Source
+import extensions.utils.get
 import extensions.utils.post
 import extensions.utils.toJsonBody
 import kotlinx.serialization.json.JsonArray
@@ -353,16 +354,25 @@ class YouTube : Source() {
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
         val videoId = hoster.hosterUrl.substringAfterLast("/").substringAfter("v=").substringBefore("&")
 
-        // Both clients are asked and whatever each one returns is kept. YouTube refuses one
-        // client on some networks while the other still answers, so a refusal must never hide
-        // the other client's streams. Each attempt leaves a short note, and when nothing at all
-        // comes back those notes are shown as a picker entry instead of an error the app hides.
+        // Three routes are tried in order and everything they return is kept. YouTube treats
+        // "made for kids" uploads differently: the VR client is refused outright, the iOS client
+        // answers without an HLS manifest, and only the watch page itself still carries a muxed
+        // MP4. Each attempt leaves a short note that is shown when nothing playable comes back.
         data class Found(val url: String, val title: String, val resolution: Int, val userAgent: String)
 
         val found = mutableListOf<Found>()
         var captions: List<Track> = emptyList()
         var iosNote = "not tried"
         var vrNote = "not tried"
+        var pageNote = "not tried"
+
+        fun addFormats(streaming: JsonObject?, userAgent: String) {
+            streaming?.arr("formats")?.mapNotNull { it.obj() }.orEmpty().forEach { f ->
+                val url = f.str("url") ?: return@forEach
+                val height = f.str("height")?.toIntOrNull() ?: 360
+                found += Found(url, "YouTube ${height}p (MP4)", height, userAgent)
+            }
+        }
 
         // 1) ANDROID_VR: plain MP4 with the audio muxed in, no HLS involved.
         runCatching {
@@ -376,18 +386,14 @@ class YouTube : Source() {
                 vrNote = "refused: " + (status?.str("reason") ?: status?.str("status") ?: "no status")
                 return@runCatching
             }
-            val formats = response.obj("streamingData")?.arr("formats")?.mapNotNull { it.obj() }.orEmpty()
-            formats.forEach { f ->
-                val url = f.str("url") ?: return@forEach
-                val height = f.str("height")?.toIntOrNull() ?: 360
-                found += Found(url, "YouTube ${height}p (MP4)", height, ANDROID_VR_UA)
-            }
-            vrNote = "ok, ${formats.size} mp4"
+            addFormats(response.obj("streamingData"), ANDROID_VR_UA)
+            vrNote = "ok, ${found.size} mp4"
             if (captions.isEmpty()) captions = captionTracks(response)
         }.onFailure { vrNote = "failed: " + (it.message ?: it.javaClass.simpleName) }
 
-        // 2) IOS: HLS up to 1080p, and YouTube's own caption tracks.
+        // 2) IOS: HLS up to 1080p, its muxed formats, and YouTube's own caption tracks.
         runCatching {
+            val before = found.size
             val response = player(videoId)
             val status = response.obj("playabilityStatus")
             if (status?.str("status") != "OK") {
@@ -397,14 +403,41 @@ class YouTube : Source() {
                 return@runCatching
             }
             captions = captionTracks(response)
-            val hls = response.obj("streamingData")?.str("hlsManifestUrl")
-            if (hls != null) {
-                found += Found(hls, "YouTube Auto (HLS, up to 1080p)", 1080, IOS_UA)
-                iosNote = "ok, hls"
-            } else {
-                iosNote = "ok, no hls manifest"
-            }
+            val streaming = response.obj("streamingData")
+            val hls = streaming?.str("hlsManifestUrl")
+            if (hls != null) found += Found(hls, "YouTube Auto (HLS, up to 1080p)", 1080, IOS_UA)
+            addFormats(streaming, IOS_UA)
+            iosNote = if (found.size > before) "ok, ${found.size - before} stream(s)" else "ok, no hls, no mp4"
         }.onFailure { iosNote = "failed: " + (it.message ?: it.javaClass.simpleName) }
+
+        // 3) The watch page itself: the same data a browser gets, which still carries a muxed MP4
+        // for the videos the API clients refuse.
+        if (found.isEmpty()) {
+            runCatching {
+                val pageHeaders = Headers.Builder()
+                    .add("User-Agent", WEB_UA)
+                    .add("Accept-Language", "en-US,en;q=0.9")
+                    .add("Cookie", "SOCS=CAI; CONSENT=YES+1")
+                    .build()
+                val html = client.get("$baseUrl/watch?v=$videoId", pageHeaders).use { it.body.string() }
+                val response = playerResponseFromPage(html)
+                if (response == null) {
+                    pageNote = "no player response in page"
+                    return@runCatching
+                }
+                val status = response.obj("playabilityStatus")
+                if (status?.str("status") != "OK") {
+                    pageNote = "refused: " + (status?.str("reason") ?: status?.str("status") ?: "no status")
+                    return@runCatching
+                }
+                val streaming = response.obj("streamingData")
+                val hls = streaming?.str("hlsManifestUrl")
+                if (hls != null) found += Found(hls, "YouTube (HLS, up to 1080p)", 1080, WEB_UA)
+                addFormats(streaming, WEB_UA)
+                pageNote = if (found.isEmpty()) "ok, no streams in page" else "ok, ${found.size} stream(s)"
+                if (captions.isEmpty()) captions = captionTracks(response)
+            }.onFailure { pageNote = "failed: " + (it.message ?: it.javaClass.simpleName) }
+        }
 
         if (found.isEmpty()) {
             // Diagnostic entry: the app shows this as a pickable quality, so the reason is visible
@@ -412,14 +445,14 @@ class YouTube : Source() {
             return listOf(
                 Video(
                     videoUrl = "https://www.youtube.com/watch?v=$videoId",
-                    videoTitle = "DIAG iOS $iosNote | VR $vrNote".take(200),
+                    videoTitle = "DIAG iOS $iosNote | VR $vrNote | page $pageNote".take(240),
                     resolution = 0,
                     headers = Headers.headersOf("User-Agent", IOS_UA),
                 ),
             )
         }
 
-        return found.map {
+        return found.distinctBy { it.url }.map {
             Video(
                 videoUrl = it.url,
                 videoTitle = it.title,
@@ -428,6 +461,48 @@ class YouTube : Source() {
                 subtitleTracks = captions,
             )
         }
+    }
+
+    /** Reads ytInitialPlayerResponse out of a watch page, skipping over strings when matching braces. */
+    private fun playerResponseFromPage(html: String): JsonObject? {
+        var from = 0
+        while (true) {
+            val at = html.indexOf("ytInitialPlayerResponse", from)
+            if (at < 0) return null
+            val brace = html.indexOf('{', at)
+            if (brace < 0) return null
+            jsonObjectAt(html, brace)?.let { text ->
+                val parsed = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+                if (parsed != null) return parsed
+            }
+            from = at + 1
+        }
+    }
+
+    private fun jsonObjectAt(text: String, start: Int): String? {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until text.length) {
+            val c = text[i]
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    c == BACKSLASH -> escaped = true
+                    c == '"' -> inString = false
+                }
+                continue
+            }
+            when (c) {
+                '"' -> inString = true
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return text.substring(start, i + 1)
+                }
+            }
+        }
+        return null
     }
 
     // =============================== Captions =============================
@@ -479,6 +554,7 @@ class YouTube : Source() {
         const val IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         const val ANDROID_VR_VERSION = "1.62.27"
         const val ANDROID_VR_UA = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        const val BACKSLASH = '\\'
         const val WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
 }
