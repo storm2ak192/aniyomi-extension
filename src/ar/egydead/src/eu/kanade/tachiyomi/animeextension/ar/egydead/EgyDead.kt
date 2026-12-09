@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.preference.EditTextPreference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
@@ -30,7 +31,6 @@ import okhttp3.CacheControl
 import okhttp3.FormBody
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import kotlin.coroutines.resume
@@ -40,15 +40,20 @@ import org.jsoup.nodes.Document
 /**
  * EgyDead (Arabic) - movies and series.
  *
- * The site is a WordPress theme. Lists and details are plain HTML. The watch page hides
- * its server list behind a POST with form field View=1; that list points at a MegaMax
- * aggregator iframe whose mirror links load through its InertiaJS "streams" prop.
+ * The site is a WordPress theme behind a Cloudflare managed challenge. Lists and details are plain
+ * HTML. The watch page hides its server list behind a POST with form field View=1; that list points
+ * at a MegaMax aggregator iframe whose mirror links load through its InertiaJS "streams" prop.
  * Stream resolution from the mirror hosts lives in EgyDeadExtractors.
+ *
+ * Requests go through the plain client first. As soon as the site answers with a challenge, every
+ * page is read inside a WebView instead: the clearance belongs to the browser that earned it, so
+ * the page that follows the check is read from that same WebView. The app's own Cloudflare
+ * interceptor and EgyDead 17.9 both retried OkHttp with the clearance cookie and kept looping.
  */
 class EgyDead : Source() {
 
-    // The device's own WebView UA, untouched: the clearance is issued to this exact agent and
-    // every request reuses it. A rewritten Chrome-style UA did not clear the check (Anime3rb 17.10).
+    // The device's own WebView UA, untouched: the clearance is issued to this exact agent and the
+    // hidden WebView below uses the same one (Anime3rb 17.10: a rewritten Chrome UA did not clear).
     private val userAgent: String by lazy {
         runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(FALLBACK_USER_AGENT)
     }
@@ -76,14 +81,21 @@ class EgyDead : Source() {
         .set("User-Agent", userAgent)
         .add("Referer", "$baseUrl/")
 
-    // The app's own Cloudflare interceptor only looks when a page finishes loading and gives up
-    // after 30 s, which loops on this site. This source solves the check itself (see
-    // webViewCookies), so it uses the app client without that interceptor.
     private val plainClient: OkHttpClient by lazy {
         client.newBuilder().also { builder ->
             builder.interceptors().removeAll { it.javaClass.name.endsWith("CloudflareInterceptor") }
         }.build()
     }
+
+    // Set once the site has answered with a Cloudflare challenge. From then on the plain client is
+    // skipped: it cannot ride the clearance, and every retry costs a wasted request.
+    @Volatile
+    private var useWebView: Boolean = false
+
+    // Time of the last WebView pass that did not get through the check. The next attempt waits a
+    // minute, so pages fail fast with the manual hint instead of stalling again on every screen.
+    @Volatile
+    private var lastSolveFailure: Long = 0L
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         EditTextPreference(screen.context).apply {
@@ -105,9 +117,8 @@ class EgyDead : Source() {
 
     // =============================== Network ==============================
 
-    // Cookies the app's own WebView screen left for this site (cf_clearance and friends). The
-    // extension runs no browser of its own: the user passes the check once through "Open in
-    // WebView" and every request here reuses those cookies with the same user agent.
+    // Cookies the app's WebView screen left for this site. The WebView path below shares the same
+    // cookie store, so a check solved once by the user in the app keeps working here.
     private fun webViewCookies(url: String): String? =
         runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()?.takeIf { it.isNotBlank() }
 
@@ -123,39 +134,186 @@ class EgyDead : Source() {
             (response.header("Server").orEmpty().contains("cloudflare", ignoreCase = true) ||
                 response.header("cf-mitigated") != null)
 
+    private fun isChallengePage(html: String?): Boolean =
+        html != null && ("Just a moment" in html || "window._cf_chl_opt" in html)
+
     private suspend fun send(url: String, referer: String?, body: FormBody? = null): Response =
         if (body == null) plainClient.get(url.toHttpUrl(), headers(url, referer), CacheControl.FORCE_NETWORK, false)
         else plainClient.post(url.toHttpUrl(), headers(url, referer), body, false)
 
-    private suspend fun getDoc(url: String, referer: String? = "$baseUrl/"): Document? = try {
-        val response = send(url, referer)
-        if (!response.isSuccessful) return null
-        Jsoup.parse(response.body.string(), url)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        null
+    /**
+     * Returns the page HTML: through the plain client while it works, and inside a hidden WebView
+     * once the site has challenged it (or as soon as it does). Null means the page could not be
+     * loaded at all.
+     */
+    private suspend fun loadPage(url: String, referer: String? = "$baseUrl/"): String? {
+        if (!useWebView) {
+            val challenged = try {
+                val response = send(url, referer)
+                val text = runCatching { response.body.string() }.getOrNull()
+                if (response.isSuccessful && !isChallengePage(text)) {
+                    return text
+                }
+                isChallenge(response) || isChallengePage(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                false
+            }
+            if (!challenged) return null
+            useWebView = true
+        }
+        return fetchWithWebView(url, referer)
     }
 
-    // Like getDoc but reports why a page failed (network error, HTTP error or an unsolved
-    // Cloudflare challenge) instead of silently returning an empty list.
-    private suspend fun getDocStrict(url: String, referer: String? = "$baseUrl/"): Document {
-        val doc = try {
-            val response = send(url, referer)
-            if (!response.isSuccessful) {
-                throw Exception("EgyDead: the site answered HTTP ${response.code} (Cloudflare check or blocked). Open the source in WebView once, or set the site domain in the extension settings.")
-            }
-            Jsoup.parse(response.body.string(), url)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            throw if (e.message?.startsWith("EgyDead:") == true) e else Exception("EgyDead: could not load the site (${e.message ?: e.javaClass.simpleName})")
-        }
-        if (doc.title().contains("Just a moment", ignoreCase = true)) {
-            throw Exception("EgyDead: Cloudflare check not solved. Open the source in WebView once and try again.")
-        }
-        return doc
+    private suspend fun fetchWithWebView(
+        url: String,
+        referer: String?,
+        form: Map<String, String>? = null,
+    ): String? {
+        if (SystemClock.uptimeMillis() - lastSolveFailure < SOLVE_RETRY_DELAY_MS) return null
+        val html = fetchInWebView(url, referer, form)
+        if (html == null) lastSolveFailure = SystemClock.uptimeMillis()
+        return html
     }
+
+    /**
+     * Reads a page inside a hidden WebView. The site's Cloudflare check runs there like it does in
+     * a browser, and the page that follows the check is read from the same WebView, so no clearance
+     * is ever carried over to OkHttp. Gives up after [WEBVIEW_TIMEOUT_MS].
+     */
+    private suspend fun fetchInWebView(
+        url: String,
+        referer: String?,
+        form: Map<String, String>? = null,
+    ): String? = suspendCancellableCoroutine { cont ->
+        val handler = Handler(Looper.getMainLooper())
+        handler.post {
+            val webView = runCatching { WebView(context) }.getOrNull()
+            if (webView == null) {
+                if (cont.isActive) cont.resume(null)
+                return@post
+            }
+
+            var finished = false
+            var submitted = false
+            var phase = if (form == null) PHASE_PAGE else PHASE_CLEAR
+
+            fun finish(value: String?) {
+                if (finished) return
+                finished = true
+                handler.removeCallbacksAndMessages(null)
+                runCatching { webView.stopLoading() }
+                runCatching { webView.destroy() }
+                if (cont.isActive) cont.resume(value)
+            }
+
+            val deadline = SystemClock.uptimeMillis() + WEBVIEW_TIMEOUT_MS
+
+            fun readHtml(onHtml: (String?) -> Unit) {
+                if (finished) return
+                webView.evaluateJavascript(READ_HTML_JS) { result ->
+                    val html = runCatching {
+                        json.parseToJsonElement(result).jsonPrimitive.contentOrNull
+                    }.getOrNull()
+                    if (!finished) onHtml(html)
+                }
+            }
+
+            // Waits for the page to stop being a challenge page, then hands over to onCleared.
+            fun waitForPage(onCleared: () -> Unit) {
+                readHtml { html ->
+                    when {
+                        finished -> Unit
+                        html != null && !isChallengePage(html) -> onCleared()
+                        SystemClock.uptimeMillis() > deadline -> finish(null)
+                        else -> handler.postDelayed({ waitForPage(onCleared) }, POLL_INTERVAL_MS)
+                    }
+                }
+            }
+
+            // The page the WebView is on is the answer (challenge pages are still waited out).
+            fun collectPage() {
+                readHtml { html ->
+                    when {
+                        finished -> Unit
+                        html != null && !isChallengePage(html) -> finish(html)
+                        SystemClock.uptimeMillis() > deadline -> finish(null)
+                        else -> handler.postDelayed({ collectPage() }, POLL_INTERVAL_MS)
+                    }
+                }
+            }
+
+            // One step of the load: wait out the check and submit the form, or read the page.
+            fun step() {
+                if (finished) return
+                when (phase) {
+                    PHASE_CLEAR -> waitForPage {
+                        if (submitted) return@waitForPage
+                        submitted = true
+                        phase = PHASE_PAGE
+                        webView.evaluateJavascript(submitFormJs(url, form.orEmpty()), null)
+                    }
+                    else -> collectPage()
+                }
+            }
+
+            with(webView.settings) {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                userAgentString = userAgent
+                allowFileAccess = false
+                allowContentAccess = false
+            }
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.setAcceptCookie(true)
+            cookieManager.setAcceptThirdPartyCookies(webView, true)
+
+            webView.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, pageUrl: String) = step()
+            }
+
+            cont.invokeOnCancellation { handler.post { finish(null) } }
+
+            if (form == null) {
+                val extraHeaders: Map<String, String> = if (referer != null) {
+                    mapOf("Referer" to referer)
+                } else {
+                    emptyMap()
+                }
+                webView.loadUrl(url, extraHeaders)
+            } else {
+                // The watch page only answers its POST from the site's own origin, so the home
+                // page is loaded first and the form is submitted from it.
+                webView.loadUrl("$baseUrl/")
+            }
+
+            // onPageFinished is not guaranteed (a hung load or a page that keeps its own
+            // navigation), so the load is also stepped on a timer until the deadline.
+            handler.postDelayed({ step() }, FIRST_POLL_MS)
+        }
+    }
+
+    private fun submitFormJs(url: String, form: Map<String, String>): String {
+        val fields = form.entries.joinToString("") { (name, value) ->
+            "f.appendChild(Object.assign(document.createElement('input')," +
+                "{type:'hidden',name:'${escapeJs(name)}',value:'${escapeJs(value)}'}));"
+        }
+        return "(function(){try{var f=document.createElement('form');f.method='POST';" +
+            "f.action='${escapeJs(url)}';$fields" +
+            "(document.body||document.documentElement).appendChild(f);f.submit();}catch(e){}})()"
+    }
+
+    private fun escapeJs(value: String): String =
+        value.replace("\\", "\\\\").replace("'", "\\'")
+
+    private suspend fun getDoc(url: String, referer: String? = "$baseUrl/"): Document? =
+        loadPage(url, referer)?.let { Jsoup.parse(it, url) }
+
+    // Like getDoc but reports why a page failed instead of silently returning an empty list.
+    private suspend fun getDocStrict(url: String, referer: String? = "$baseUrl/"): Document =
+        loadPage(url, referer)?.let { Jsoup.parse(it, url) }
+            ?: throw Exception("EgyDead: تعذر تحميل الصفحة. لو الموقع بيطلب تحقق Cloudflare: $MANUAL_HINT")
 
     private fun abs(path: String): String = if (path.startsWith("http")) path else baseUrl + "/" + path.trimStart('/')
 
@@ -301,16 +459,31 @@ class EgyDead : Source() {
 
     // =============================== Videos ===============================
 
+    // The watch page answers its server list only to a POST with View=1. While the plain client
+    // works that POST is sent directly; once the site challenges, the same form is submitted
+    // inside the WebView, from the site's own origin.
+    private suspend fun watchPage(watchUrl: String): String? {
+        if (!useWebView) {
+            try {
+                val body = FormBody.Builder().add("View", "1").build()
+                val response = send(watchUrl, "$baseUrl/", body)
+                val text = runCatching { response.body.string() }.getOrNull()
+                if (response.isSuccessful && !isChallengePage(text)) return text
+                if (!isChallenge(response) && !isChallengePage(text)) return null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                return null
+            }
+            useWebView = true
+        }
+        return fetchWithWebView(watchUrl, "$baseUrl/", form = mapOf("View" to "1"))
+    }
+
     override suspend fun getHosterList(episode: SEpisode): List<Hoster> {
         val watchUrl = abs(episode.url)
-        val body = FormBody.Builder().add("View", "1").build()
-        // Let network errors (including the app's Cloudflare bypass failure) propagate so the
-        // app shows the real cause instead of a silent "no available video".
-        val response = send(watchUrl, "$baseUrl/", body)
-        val bodyText = response.body.string()
-        if (!response.isSuccessful) {
-            throw Exception("EgyDead: watch page answered HTTP ${response.code}")
-        }
+        val bodyText = watchPage(watchUrl)
+            ?: throw Exception("EgyDead: تعذر فتح صفحة المشاهدة. لو الموقع بيطلب تحقق Cloudflare: $MANUAL_HINT")
         val doc = Jsoup.parse(bodyText, watchUrl)
         val hosters = doc.select("ul.serversList li").mapNotNull { li ->
             val link = li.attr("data-link").ifBlank {
@@ -344,6 +517,19 @@ class EgyDead : Source() {
             "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
         private const val PREF_DOMAIN = "domain_override"
         private const val DEFAULT_DOMAIN = "https://tv11.egydead.live"
+
+        private const val PHASE_PAGE = 0
+        private const val PHASE_CLEAR = 1
+        private const val WEBVIEW_TIMEOUT_MS = 45_000L
+        private const val SOLVE_RETRY_DELAY_MS = 60_000L
+        private const val FIRST_POLL_MS = 3_000L
+        private const val POLL_INTERVAL_MS = 800L
+
+        private const val MANUAL_HINT =
+            "افتح المصدر من شاشة المصادر، اضغط ⋮، اختر «فتح في WebView»، عدّي التحقق، وارجع واضغط تحديث."
+
+        private const val READ_HTML_JS =
+            "(function(){try{return document.documentElement.outerHTML}catch(e){return ''}})()"
 
         private val CATEGORIES = listOf(
             Category("اختر القسم", ""),
