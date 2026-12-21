@@ -181,27 +181,59 @@ class TukTukCinema : Source() {
     }
 
     private fun Document.toAnimesPage(): AnimesPage {
-        val items = select(".Block--Item").mapNotNull { el ->
-            val a = el.selectFirst("a[href]") ?: return@mapNotNull null
+        val blocks = select(".Block--Item")
+        // The site's search page no longer uses the .Block--Item cards its lists use: results are
+        // plain links inside .tt-work-grid (name in <bdi>, section in <small>). Reading only
+        // .Block--Item made every search parse to nothing, so the app said "no results" while the
+        // site showed them. Lists still carry the old cards, so those stay first and the grid is
+        // the fallback.
+        val items = if (blocks.isNotEmpty()) {
+            blocks.mapNotNull { el ->
+                val a = el.selectFirst("a[href]") ?: return@mapNotNull null
+                val href = a.absUrl("href").ifBlank { a.attr("href") }
+                if (href.isBlank()) return@mapNotNull null
+                val rawTitle = el.selectFirst("h3")?.text()?.trim()?.ifEmpty { null }
+                    ?: a.attr("title").trim().ifBlank { return@mapNotNull null }
+                val img = el.selectFirst("img")
+                SAnime.create().apply {
+                    url = pathOf(href)
+                    title = cleanTitle(rawTitle)
+                    thumbnail_url = img?.let { it.attr("data-src").ifBlank { it.attr("src") } }
+                        ?.takeIf { it.startsWith("http") }
+                }
+            }
+        } else {
+            searchGridItems()
+        }
+        val hasNext = selectFirst("a.next.page-numbers") != null
+        return AnimesPage(items.distinctBy { it.title }, hasNext)
+    }
+
+    // One search-result card: <a href="/series/..."><img><bdi>title</bdi><small>section</small></a>.
+    // The section label must not end up in the title, so the text fallback reads the link without
+    // its <small>.
+    private fun Document.searchGridItems(): List<SAnime> =
+        select(".tt-work-grid a[href]").mapNotNull { a ->
             val href = a.absUrl("href").ifBlank { a.attr("href") }
-            if (href.isBlank()) return@mapNotNull null
-            val rawTitle = el.selectFirst("h3")?.text()?.trim()?.ifEmpty { null }
-                ?: a.attr("title").trim().ifBlank { return@mapNotNull null }
-            val img = el.selectFirst("img")
+            if (href.isBlank() || TAXONOMY_PATH.containsMatchIn(href)) return@mapNotNull null
+            val name = a.selectFirst("bdi")
+            val img = a.selectFirst("img")
+            if (name == null && img == null) return@mapNotNull null
+            val rawTitle = name?.text()?.trim()?.ifEmpty { null }
+                ?: a.attr("title").trim().ifEmpty { null }
+                ?: a.clone().also { it.select("small").remove() }.text().trim().ifEmpty { null }
+                ?: return@mapNotNull null
             SAnime.create().apply {
                 url = pathOf(href)
                 title = cleanTitle(rawTitle)
                 thumbnail_url = img?.let { it.attr("data-src").ifBlank { it.attr("src") } }
                     ?.takeIf { it.startsWith("http") }
             }
-        }.distinctBy { it.title }
-        val hasNext = selectFirst("a.next.page-numbers") != null
-        return AnimesPage(items, hasNext)
-    }
+        }
 
     // The site has no view counter, so the anime section stands in for "popular".
     override suspend fun getPopularAnime(page: Int): AnimesPage {
-        val doc = getDocStrict(paged("category/anime", page))
+        val doc = getDocStrict(paged("category/anime-6", page))
         return doc.toAnimesPage()
     }
 
@@ -670,6 +702,7 @@ class TukTukCinema : Source() {
                 "WebView وعدّي التحقق الأول."
         private const val DEFAULT_DOMAIN = "https://www.tuktukcinemas.com"
 
+        private val TAXONOMY_PATH = Regex("""/(?:category|channel|sercat|genre|tag|page)/""")
         private val EPISODE_SUFFIX = Regex("""\s*(?:الحلقة|حلقة)\s*[0-9٠-٩]+.*$""")
         private val TRAILING_NOISE = Regex("""\s*(?:اون لاين|أون لاين|مشاهدة اون لاين)\s*$""")
         private val EPISODE_NUMBER = Regex("""(?:الحلقة|حلقة)\s*([0-9٠-٩]+)""")
@@ -677,21 +710,21 @@ class TukTukCinema : Source() {
 
         private val SECTIONS = listOf(
             Section("المضاف حديثًا", "recent"),
-            Section("مسلسلات الأنميات", "category/anime/مسلسلات-الأنميات"),
+            Section("مسلسلات الأنميات", "sercat/قائمة-الانمي"),
             Section("أفلام أنمي", "category/anime/افلام-انمي"),
-            Section("الأنمي", "category/anime"),
-            Section("المسلسلات", "category/series"),
-            Section("مسلسلات أجنبي", "category/series/مسلسلات-أجنبي"),
-            Section("مسلسلات أسيوي", "category/series/مسلسلات-أسيوي"),
+            Section("الأنمي", "category/anime-6"),
+            Section("المسلسلات", "category/series-1"),
+            Section("مسلسلات أجنبي", "sercat/مسلسلات-اجنبي"),
+            Section("مسلسلات أسيوي", "sercat/مسلسلات-أسيوي"),
             Section("مسلسلات تركي", "category/series/مسلسلات-تركي"),
-            Section("مسلسلات هندي", "category/مسلسلات-هندي"),
-            Section("الأفلام", "category/movies"),
+            Section("مسلسلات هندي", "sercat/مسلسلات-هندي"),
+            Section("الأفلام", "category/movies-2"),
             Section("أفلام أجنبي", "category/movies/افلام-اجنبي"),
-            Section("أفلام هندي", "category/movies/افلام-هندي"),
+            Section("أفلام هندي", "category/movies-2/افلام-هندى"),
             Section("أفلام أسيوي", "category/movies/افلام-اسيوي"),
             Section("أفلام مدبلجة", "category/movies/افلام-مدبلجة"),
             Section("أفلام تركي", "category/افلام-تركي"),
-            Section("برامج تلفزيونية", "category/برامج-تلفزيونية"),
+            Section("برامج تلفزيونية", "sercat/برامج-تلفزيونية"),
         )
     }
 }
