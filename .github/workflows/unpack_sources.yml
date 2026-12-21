@@ -1,0 +1,46 @@
+name: Unpack sources
+
+# Adds source files to the repo from a zip uploaded under incoming/.
+# The zip's paths are repo-relative, so src/... and .github/... land where they belong.
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: 'Zip file name inside incoming/'
+        required: true
+        default: 'sources.zip'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: unpack
+  cancel-in-progress: true
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unzip into the repo
+        run: |
+          set -euo pipefail
+          test -f "incoming/${{ inputs.file }}"
+          unzip -o "incoming/${{ inputs.file }}" -d .
+          rm -f "incoming/${{ inputs.file }}"
+          git status --porcelain | head -40
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions"
+          git config user.email "action@github.com"
+          git add -A
+          if [ -n "$(git status --porcelain)" ]; then
+            git commit -q -m "Add sources from ${{ inputs.file }}"
+            git push
+          else
+            echo "No changes"
+          fi
