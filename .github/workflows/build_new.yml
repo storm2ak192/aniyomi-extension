@@ -65,7 +65,9 @@ jobs:
           unzip -q kc.zip
           for u in junit/junit/4.13.2/junit-4.13.2.jar \
                    org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar \
-                   org/jsoup/jsoup/1.17.1/jsoup-1.17.1.jar; do
+                   org/jsoup/jsoup/1.17.1/jsoup-1.17.1.jar \
+                   org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.7.3/kotlinx-serialization-json-jvm-1.7.3.jar \
+                   org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.7.3/kotlinx-serialization-core-jvm-1.7.3.jar; do
             curl -sfLO "$M/$u"
           done
           CP=$(ls "$PWD"/*.jar | tr '\n' ':')
