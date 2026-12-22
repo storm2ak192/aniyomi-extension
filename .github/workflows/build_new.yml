@@ -101,7 +101,7 @@ jobs:
             TASKS="$TASKS :src:${m%%/*}:${m##*/}:assembleRelease"
           done
           set -o pipefail
-          ./gradlew $TASKS -x spotlessKotlinCheck -x spotlessKotlin --stacktrace 2>&1 | tee build.log
+          ./gradlew $TASKS -x spotlessKotlinCheck -x spotlessKotlin --no-configuration-cache --stacktrace 2>&1 | tee build.log
           exit ${PIPESTATUS[0]}
 
       - name: Publish the build log tail (always)
