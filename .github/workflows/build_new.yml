@@ -23,7 +23,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  EXTS: ${{ github.event_name == 'push' && 'all/netmirror:eu.kanade.tachiyomi.animeextension.all.netmirror' || inputs.exts }}
+  # On workflow_dispatch the modules come from the input; on push a step below derives them
+  # from the module directories that changed, so editing a module rebuilds only that module.
+  EXTS: ${{ inputs.exts }}
 
 jobs:
   build:
@@ -32,6 +34,27 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
+
+      - name: Resolve modules from pushed changes
+        if: github.event_name == 'push'
+        run: |
+          set -uo pipefail
+          MODS=""
+          BEFORE="${{ github.event.before }}"
+          if git rev-parse --verify -q "$BEFORE^{commit}" >/dev/null; then
+            DIRS=$(git diff --name-only "$BEFORE" "${{ github.sha }}" -- src | cut -d/ -f1-3 | sort -u || true)
+          else
+            DIRS=$(git diff --name-only HEAD~1 HEAD -- src | cut -d/ -f1-3 | sort -u || true)
+          fi
+          for d in $DIRS; do
+            lang=$(printf '%s' "$d" | cut -d/ -f2)
+            name=$(printf '%s' "$d" | cut -d/ -f3)
+            [ -n "$lang" ] && [ -n "$name" ] || continue
+            [ -d "src/$lang/$name/src" ] || continue
+            MODS="$MODS $lang/$name:eu.kanade.tachiyomi.animeextension.$lang.$name"
+          done
+          echo "EXTS=$MODS" >> "$GITHUB_ENV"
+          echo "resolved modules:$MODS"
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -61,6 +84,7 @@ jobs:
           echo "Signing certificate SHA-256: $FP"
 
       - name: Unit tests (parsing helpers, kotlinc + JUnit)
+        if: env.EXTS != ''
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ut/out"
@@ -93,6 +117,7 @@ jobs:
 
       - name: Build listed extensions
         id: build
+        if: env.EXTS != ''
         continue-on-error: true
         env:
           ALIAS: anime3rb
@@ -109,8 +134,8 @@ jobs:
           ./gradlew $TASKS -x spotlessKotlinCheck -x spotlessKotlin --no-configuration-cache --stacktrace 2>&1 | tee build.log
           exit ${PIPESTATUS[0]}
 
-      - name: Publish the build log tail (always)
-        if: always()
+      - name: Publish the build log tail (only when the build failed)
+        if: always() && steps.build.outcome == 'failure'
         run: |
           set -euo pipefail
           if [ -f build.log ]; then
@@ -127,12 +152,13 @@ jobs:
           fi
 
       - name: Fail when the build failed
-        if: steps.build.outcome != 'success'
+        if: steps.build.outcome == 'failure'
         run: |
           echo "gradle build failed, see build-error.txt"
           exit 1
 
       - name: Verify APK signatures and collect outputs
+        if: env.EXTS != ''
         run: |
           set -e
           APKSIGNER=$(find "$ANDROID_HOME" -name apksigner -type f | sort | tail -1)
@@ -159,12 +185,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Replace only the listed entries
+        if: env.EXTS != ''
         run: |
           PKGS=""
           for e in $EXTS; do PKGS="$PKGS ${e##*:}"; done
           python3 .github/scripts/update_index.py "$GITHUB_WORKSPACE/out" "$GITHUB_WORKSPACE/repo" "$GITHUB_WORKSPACE" "$SIGNING_FP" $PKGS
 
       - name: Push repo branch
+        if: env.EXTS != ''
         run: |
           cd repo
           git config user.name "github-actions"
