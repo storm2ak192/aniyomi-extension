@@ -14,6 +14,7 @@ on:
       - 'src/all/netmirror/**'
       - 'src/ar/egybest/**'
       - 'src/ar/arabseed/**'
+      - 'src/ar/cima4u/**'
 
 permissions:
   contents: write
