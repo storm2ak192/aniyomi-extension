@@ -87,19 +87,45 @@ jobs:
           done
 
       - name: Build listed extensions
+        id: build
+        continue-on-error: true
         env:
           ALIAS: anime3rb
           KEY_STORE_PASSWORD: ${{ secrets.ANIME3RB_KEY_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANIME3RB_KEY_PASSWORD }}
         run: |
-          set -e
           chmod +x gradlew
           TASKS=""
           for e in $EXTS; do
             m=${e%%:*}
             TASKS="$TASKS :src:${m%%/*}:${m##*/}:assembleRelease"
           done
-          ./gradlew $TASKS -x spotlessKotlinCheck -x spotlessKotlin --stacktrace
+          set -o pipefail
+          ./gradlew $TASKS -x spotlessKotlinCheck -x spotlessKotlin --stacktrace 2>&1 | tee build.log
+          exit ${PIPESTATUS[0]}
+
+      - name: Publish the build log tail (always)
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f build.log ]; then
+            tail -n 400 build.log > build-error.txt
+            git config user.name "github-actions"
+            git config user.email "action@github.com"
+            git add -f build-error.txt
+            if [ -n "$(git status --porcelain)" ]; then
+              git commit -q -m "Build log tail"
+              git push
+            fi
+          else
+            echo "no build.log"
+          fi
+
+      - name: Fail when the build failed
+        if: steps.build.outcome != 'success'
+        run: |
+          echo "gradle build failed, see build-error.txt"
+          exit 1
 
       - name: Verify APK signatures and collect outputs
         run: |
