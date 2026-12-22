@@ -25,7 +25,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import org.jsoup.Jsoup
-import java.net.URLEncoder
 import java.util.Locale
 
 /**
@@ -92,6 +91,18 @@ class MyCima : Source() {
         .set("User-Agent", userAgent)
         .add("Accept-Language", "ar-EG,ar;q=0.9,en;q=0.7")
 
+    /**
+     * The app loads thumbnails with the source's own headers, and Wecima answers its images with a
+     * Cloudflare block unless the request carries the WebView's clearance cookie. Reading the
+     * cookies here (instead of once in [headersBuilder]) keeps them fresh after the user passes
+     * the check in the WebView.
+     */
+    override val headers: Headers
+        get() = headersBuilder()
+            .set("Referer", "$baseUrl/")
+            .apply { webViewCookies(baseUrl)?.let { set("Cookie", it) } }
+            .build()
+
     private fun webViewCookies(url: String): String? =
         runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()?.takeIf { it.isNotBlank() }
 
@@ -102,10 +113,16 @@ class MyCima : Source() {
             .apply { webViewCookies(encoded.toString())?.let { set("Cookie", it) } }
             .build()
         val response: Response = plainClient.get(encoded, headers, CacheControl.FORCE_NETWORK, false)
-        if (response.isSuccessful) response.body.string() else null
+        if (!response.isSuccessful) return null
+        val body = response.body.string()
+        if (body.contains("Just a moment", ignoreCase = true) || body.contains("cf_chl", ignoreCase = true)) {
+            throw Exception(CHALLENGE_MESSAGE)
+        }
+        body
     } catch (e: CancellationException) {
         throw e
-    } catch (_: Throwable) {
+    } catch (e: Exception) {
+        if (e.message == CHALLENGE_MESSAGE) throw e
         null
     }
 
@@ -143,7 +160,26 @@ class MyCima : Source() {
             if (section != null) return toAnimesPage(getHtml(paged(section, page)))
             return getPopularAnime(page)
         }
-        return toAnimesPage(getHtml("$baseUrl/?s=${URLEncoder.encode(q, "UTF-8")}"))
+        // The site's own search box ignores its query and answers the latest listing, so the
+        // sections are read here and filtered by title (or slug) instead.
+        val cards = LinkedHashMap<String, MyCimaParsing.Card>()
+        val sources = listOf("", "movies", "seriestv", "category/foreign-movies", "category/foreign-series")
+        for (section in sources) {
+            val html = getHtml(paged(section, page)) ?: continue
+            for (card in MyCimaParsing.cards(html, baseUrl)) {
+                if (cards.containsKey(card.url)) continue
+                if (MyCimaParsing.matches(card, q)) cards[card.url] = card
+            }
+            if (cards.size >= SEARCH_LIMIT) break
+        }
+        val animes = cards.values.map { card ->
+            SAnime.create().apply {
+                setUrlWithoutDomain(pathOf(card.url))
+                title = card.title
+                thumbnail_url = card.poster
+            }
+        }
+        return AnimesPage(animes, false)
     }
 
     private fun paged(section: String, page: Int): String {
@@ -272,8 +308,12 @@ class MyCima : Source() {
 
     private fun blockingGet(url: String): String? = try {
         val encoded = url.toHttpUrl()
+        // Player hosts answer their own pages only when the referer is their own origin.
+        val referer = runCatching { java.net.URI(url) }.getOrNull()
+            ?.let { "${it.scheme}://${it.host}/" }
+            ?: "$baseUrl/"
         val headers = headers.newBuilder()
-            .set("Referer", "$baseUrl/")
+            .set("Referer", referer)
             .apply { webViewCookies(encoded.toString())?.let { set("Cookie", it) } }
             .build()
         plainClient.newCall(okhttp3.Request.Builder().url(encoded).headers(headers).build())
@@ -298,6 +338,9 @@ internal val SECTIONS = listOf(
 
 private const val ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 
+private const val SEARCH_LIMIT = 60
+private const val CHALLENGE_MESSAGE =
+    "MyCima: الموقع طلب تحقق Cloudflare. افتح المصدر في WebView (زر Open in WebView) وعدّي التحقق، وبعدها ارجع وحدّث."
 private const val DEFAULT_DOMAIN = "https://wecima.tips"
 private const val PREF_DOMAIN = "domain"
 private const val FALLBACK_UA =
