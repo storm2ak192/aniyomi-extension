@@ -1,0 +1,2 @@
+# Packages that should no longer be published (source stays in the history).
+eu.kanade.tachiyomi.animeextension.all.netmirror
