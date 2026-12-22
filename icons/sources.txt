@@ -1,0 +1,4 @@
+# One line per module: <module path under src/>|<image url>
+# The icon is fetched from the site itself, so it always matches the real brand.
+ar/egybest|https://egbest.net/wp-content/themes/EGbestV2/assets/images/brand/egbest-icon-512.png
+ar/arabseed|https://myseed.sbs/wp-content/uploads/2022/09/logo333.webp
