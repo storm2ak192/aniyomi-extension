@@ -486,48 +486,57 @@ class TukTukCinema : Source() {
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
         val url = hoster.hosterUrl
         if (!url.contains(PLAYER_PATH)) {
-            val videos = TukTukExtractors.videosFromHoster(plainClient, hoster, baseUrl, userAgent)
-            if (videos.isEmpty()) throw Exception(noStreamMsg(hoster.hosterName))
-            return videos
+            val extraction = TukTukExtractors.videosFromHoster(plainClient, hoster, baseUrl, userAgent)
+            if (extraction.videos.isEmpty()) throw Exception(noStreamMsg(hoster.hosterName))
+            return extraction.videos
         }
 
         val mirrors = playerMirrors(url)
         if (mirrors.isEmpty()) throw Exception(playerEmptyMsg())
 
-        // Every host inside the site's own player is its own entry, in the order the site lists
-        // them, named "<host> <quality>". They are resolved in parallel, so one slow host costs a
-        // single timeout instead of stalling the list. A host known to hand out a playable stream
-        // is checked before it is offered; a host that hands back nothing keeps its entry anyway,
-        // pointing at its own page, so nothing silently disappears from the list.
+        // Every host inside the site's own player is its own entry, named "<host> <quality>".
+        // They are resolved in parallel, so one slow host costs a single timeout instead of
+        // stalling the list. A host whose file the uploader deleted is dropped instead of being
+        // offered as a page the player cannot open; a host that merely hands back nothing keeps
+        // its entry, pointing at its own page, so nothing disappears silently. Entries that
+        // resolved to a real stream are listed first.
         val resolved = coroutineScope {
             mirrors.map { mirror ->
                 async {
-                    val found = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+                    val extraction = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
                         TukTukExtractors.videosFromHoster(
                             plainClient,
                             Hoster(mirror.link, mirror.quality),
                             baseUrl,
                             userAgent,
                         )
-                    } ?: emptyList()
-                    val video = found.firstOrNull()
-                    if (video != null && driverKeyOf(mirror.driver) in PROBE_DRIVERS && !probe(video.videoUrl, video.headers)) {
-                        mirror to null
-                    } else {
-                        mirror to video
-                    }
+                    } ?: TukTukExtractors.Extraction(emptyList())
+                    mirror to extraction
                 }
             }.awaitAll()
         }
 
-        return resolved.map { (mirror, video) ->
-            if (video == null) {
-                Video(mirror.link, titleFor(mirror), headers = headers(mirror.link, "$baseUrl/"))
-            } else {
-                Video(video.videoUrl, titleFor(mirror), headers = video.headers)
+        return resolved
+            .mapNotNull { (mirror, extraction) ->
+                val video = extraction.videos.firstOrNull()
+                when {
+                    video != null -> Resolved(mirror, video, true)
+                    extraction.dead -> null
+                    else -> Resolved(mirror, null, false)
+                }
             }
-        }
+            .sortedBy { if (it.playable) 0 else 1 }
+            .map { entry ->
+                val video = entry.video
+                if (video == null) {
+                    Video(entry.mirror.link, titleFor(entry.mirror), headers = headers(entry.mirror.link, "$baseUrl/"))
+                } else {
+                    Video(video.videoUrl, titleFor(entry.mirror), headers = video.headers)
+                }
+            }
     }
+
+    private data class Resolved(val mirror: Mirror, val video: Video?, val playable: Boolean)
 
     private fun heightOf(quality: String): Int =
         QUALITY_HEIGHT.find(quality)?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -537,50 +546,6 @@ class TukTukCinema : Source() {
         val quality = if (height > 0) "${height}p" else mirror.quality.ifBlank { "auto" }
         val host = DRIVER_LABELS[driverKeyOf(mirror.driver)] ?: mirror.driver
         return "$host $quality".trim()
-    }
-
-    // The player only ever sees a URL that answered here like real media. A host can hand back a
-    // page or a stylesheet where a stream should be, so the status alone is not enough: an HLS
-    // playlist starts with #EXTM3U and a file has to be served as video.
-    private val probeClient: OkHttpClient by lazy {
-        plainClient.newBuilder().callTimeout(12, TimeUnit.SECONDS).build()
-    }
-
-    private fun hostOf(stream: String): String =
-        runCatching { stream.toHttpUrl().host }.getOrDefault(stream)
-
-    private suspend fun probe(stream: String, streamHeaders: Headers?): Boolean {
-        val host = hostOf(stream)
-        return try {
-        val request = Request.Builder()
-            .url(stream)
-            .headers(streamHeaders ?: Headers.Builder().build())
-            .header("Range", "bytes=0-1023")
-            .build()
-        probeClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                lastError = "blocked: $host HTTP ${response.code}"
-                false
-            } else {
-                val type = response.header("Content-Type").orEmpty().lowercase()
-                val head = response.peekBody(64).string()
-                val playlist = type.contains("mpegurl") || head.startsWith("#EXTM3U")
-                val media = type.startsWith("video/") || type.startsWith("audio/") ||
-                    type.contains("octet-stream")
-                if (playlist || media) {
-                    true
-                } else {
-                    lastError = "not a stream: $host ${type.ifBlank { "?" }}"
-                    false
-                }
-            }
-        }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        lastError = "no answer: $host"
-        false
-    }
     }
 
     // =============================== Servers ==============================
@@ -723,7 +688,6 @@ class TukTukCinema : Source() {
         private const val PLAYER_PATH = "/iframe/"
         // The hosts that reliably hand out a playable stream: those are checked before they are
         // offered. The rest are listed and tried as well, just without the extra check.
-        private val PROBE_DRIVERS = setOf("streamruby", "earnvids", "lulustream", "mixdrop", "mp4upload")
         private val DRIVER_LABELS = mapOf(
             "streamruby" to "Streamruby",
             "earnvids" to "EarnVids",
