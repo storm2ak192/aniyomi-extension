@@ -34,6 +34,9 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
+        with:
+          # full history so the resolve step can diff a push against its base commit
+          fetch-depth: 0
 
       - name: Resolve modules from pushed changes
         if: github.event_name == 'push'
