@@ -256,7 +256,46 @@ class TukTukCinema : Source() {
             val section = SECTIONS.getOrNull(index) ?: SECTIONS[0]
             getDocStrict(paged(section.path, page))
         }
-        return doc.toAnimesPage()
+        val parsed = doc.toAnimesPage()
+        if (query.isBlank()) return parsed
+        return AnimesPage(parsed.animes.withSeasons(), false)
+    }
+
+    // The site's search returns one entry per title, and that entry is the series page of its
+    // newest season, so a multi-season show came back as a single season. Every series page links
+    // its seasons in a switcher, so each season is added as its own result, named after the show
+    // and the season number and opening straight onto that season's episodes.
+    private suspend fun List<SAnime>.withSeasons(): List<SAnime> = coroutineScope {
+        mapIndexed { index, anime ->
+            async {
+                val expand = index < SEARCH_SEASON_EXPAND &&
+                    pathOf(anime.url).startsWith("/series/") &&
+                    !isSeasonPath(anime.url)
+                if (!expand) return@async listOf(anime)
+                listOf(anime) + seasonsOf(anime)
+            }
+        }.awaitAll().flatten().distinctBy { it.url }
+    }
+
+    private suspend fun seasonsOf(anime: SAnime): List<SAnime> {
+        val doc = runCatching { getDocStrict(abs(anime.url)) }.getOrNull() ?: return emptyList()
+        return doc.seasonEntries(anime)
+    }
+
+    private fun Document.seasonEntries(anime: SAnime): List<SAnime> {
+        val base = anime.title
+        return select("a[href]").mapNotNull { a ->
+            val href = a.absUrl("href").ifBlank { a.attr("href") }
+            if (href.isBlank() || !isSeasonPath(href)) return@mapNotNull null
+            val label = SEASON_LABEL.find(a.text())?.value?.replace(Regex("\\s+"), " ")?.trim()
+                ?: return@mapNotNull null
+            if (pathOf(href) == pathOf(anime.url)) return@mapNotNull null
+            SAnime.create().apply {
+                url = pathOf(href)
+                title = "$base - $label"
+                thumbnail_url = anime.thumbnail_url
+            }
+        }.distinctBy { it.url }
     }
 
     // =============================== Details ==============================
@@ -308,7 +347,9 @@ class TukTukCinema : Source() {
     override suspend fun getAnimeDetails(anime: SAnime): SAnime {
         var doc = getDocStrict(abs(anime.url))
         // A listing entry points at the newest episode post; the series page is the real entry.
-        val series = doc.seriesHref()
+        // A season entry is the exception: its breadcrumb points back at the whole show, and
+        // following it would swap this season's episodes for another one's.
+        val series = if (isSeasonPath(anime.url)) null else doc.seriesHref()
         if (series != null && pathOf(series) != pathOf(anime.url)) {
             anime.url = pathOf(series)
             doc = getDocStrict(series)
@@ -363,7 +404,7 @@ class TukTukCinema : Source() {
     override suspend fun getEpisodeList(anime: SAnime): List<SEpisode> {
         var doc = getDocStrict(abs(anime.url))
         var nodes = episodeNodes(doc)
-        if (nodes.isEmpty()) {
+        if (nodes.isEmpty() && !isSeasonPath(anime.url)) {
             // An entry opened from an episode page carries that page's address, and an episode
             // page lists no cards at all. The episode cards live on the series page its breadcrumb
             // names, so follow that once before giving up.
@@ -703,6 +744,8 @@ class TukTukCinema : Source() {
         private const val DEFAULT_DOMAIN = "https://www.tuktukcinemas.com"
 
         private val TAXONOMY_PATH = Regex("""/(?:category|channel|sercat|genre|tag|page)/""")
+        private val SEASON_LABEL = Regex("""الموسم\s*[0-9٠-٩]+""")
+        private const val SEARCH_SEASON_EXPAND = 8
         private val EPISODE_SUFFIX = Regex("""\s*(?:الحلقة|حلقة)\s*[0-9٠-٩]+.*$""")
         private val TRAILING_NOISE = Regex("""\s*(?:اون لاين|أون لاين|مشاهدة اون لاين)\s*$""")
         private val EPISODE_NUMBER = Regex("""(?:الحلقة|حلقة)\s*([0-9٠-٩]+)""")
