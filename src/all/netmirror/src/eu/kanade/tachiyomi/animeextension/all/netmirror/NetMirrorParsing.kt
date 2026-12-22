@@ -120,3 +120,5 @@ internal object NetMirrorParsing {
             else -> null
         }
 }
+
+// build trigger 2026-12-22: no-op comment, keeps parsing code unchanged
