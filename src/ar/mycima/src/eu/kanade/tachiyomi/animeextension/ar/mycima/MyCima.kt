@@ -25,7 +25,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import org.jsoup.Jsoup
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 
 /**
  * MyCima / Wecima (ماى سيما) - the big Arabic library of movies and series with Arabic subtitles.
@@ -53,6 +58,11 @@ class MyCima : Source() {
     }
 
     // The app's Cloudflare interceptor loops on this site; the WebView cookies are enough.
+    /** Poster fetches get their own client so a slow image cannot hold up a page request. */
+    private val posterClient: OkHttpClient by lazy {
+        plainClient.newBuilder().callTimeout(POSTER_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
+    }
+
     private val plainClient: OkHttpClient by lazy {
         client.newBuilder().also { builder ->
             builder.interceptors().removeAll { it.javaClass.name.endsWith("CloudflareInterceptor") }
@@ -90,6 +100,8 @@ class MyCima : Source() {
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
         .set("User-Agent", userAgent)
         .add("Accept-Language", "ar-EG,ar;q=0.9,en;q=0.7")
+        .set("Referer", "$baseUrl/")
+        .apply { webViewCookies(baseUrl)?.let { set("Cookie", it) } }
 
     /**
      * The app loads thumbnails with the source's own headers, and Wecima answers its images with a
@@ -97,11 +109,6 @@ class MyCima : Source() {
      * cookies here (instead of once in [headersBuilder]) keeps them fresh after the user passes
      * the check in the WebView.
      */
-    override val headers: Headers
-        get() = headersBuilder()
-            .set("Referer", "$baseUrl/")
-            .apply { webViewCookies(baseUrl)?.let { set("Cookie", it) } }
-            .build()
 
     private fun webViewCookies(url: String): String? =
         runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -132,17 +139,66 @@ class MyCima : Source() {
 
     // =============================== Lists ================================
 
-    private fun toAnimesPage(html: String?): AnimesPage {
+    private suspend fun toAnimesPage(html: String?): AnimesPage {
         if (html == null) return AnimesPage(emptyList(), false)
         val cards = MyCimaParsing.cards(html, baseUrl)
+        val posters = warmPosters(cards)
         val animes = cards.map { card ->
             SAnime.create().apply {
                 setUrlWithoutDomain(pathOf(card.url))
                 title = card.title
-                thumbnail_url = card.poster
+                thumbnail_url = card.poster?.let { posters[it] ?: it }
             }
         }
         return AnimesPage(animes, cards.isNotEmpty())
+    }
+
+    /**
+     * Wecima answers its own poster files with a Cloudflare block for anything that is not the
+     * device's browser, so the app's image loader never gets them. The posters are fetched here
+     * with the WebView cookies and kept in the cache directory; the thumbnail then points at the
+     * local file, which the image loader reads without touching the site.
+     */
+    private suspend fun warmPosters(cards: List<MyCimaParsing.Card>): Map<String, String> = try {
+        val dir = File(context.cacheDir, "mycima-posters").apply { mkdirs() }
+        val resolved = ConcurrentHashMap<String, String>()
+        val missing = ArrayList<String>()
+        for (url in cards.mapNotNull { it.poster }.distinct().take(POSTER_LIMIT)) {
+            val file = File(dir, MyCimaParsing.md5(url))
+            if (file.isFile && file.length() > 0) {
+                resolved[url] = "file://${file.absolutePath}"
+            } else {
+                missing += url
+            }
+        }
+        if (missing.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                missing.map { url ->
+                    async {
+                        val file = File(dir, MyCimaParsing.md5(url))
+                        val headers = headers.newBuilder()
+                            .set("Referer", "$baseUrl/")
+                            .apply { webViewCookies(url)?.let { set("Cookie", it) } }
+                            .build()
+                        val ok = runCatching {
+                            posterClient.newCall(
+                                okhttp3.Request.Builder().url(url).headers(headers).build(),
+                            ).execute().use { response ->
+                                if (!response.isSuccessful) return@use false
+                                file.outputStream().use { out -> response.body.byteStream().copyTo(out) }
+                                true
+                            }
+                        }.getOrDefault(false)
+                        if (ok) resolved[url] = "file://${file.absolutePath}"
+                    }
+                }.awaitAll()
+            }
+        }
+        resolved
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        emptyMap()
     }
 
     override suspend fun getPopularAnime(page: Int): AnimesPage =
@@ -172,11 +228,12 @@ class MyCima : Source() {
             }
             if (cards.size >= SEARCH_LIMIT) break
         }
+        val posters = warmPosters(cards.values.toList())
         val animes = cards.values.map { card ->
             SAnime.create().apply {
                 setUrlWithoutDomain(pathOf(card.url))
                 title = card.title
-                thumbnail_url = card.poster
+                thumbnail_url = card.poster?.let { posters[it] ?: it }
             }
         }
         return AnimesPage(animes, false)
@@ -339,6 +396,8 @@ internal val SECTIONS = listOf(
 private const val ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 private const val SEARCH_LIMIT = 60
+private const val POSTER_LIMIT = 60
+private const val POSTER_TIMEOUT_SECONDS = 8L
 private const val CHALLENGE_MESSAGE =
     "MyCima: الموقع طلب تحقق Cloudflare. افتح المصدر في WebView (زر Open in WebView) وعدّي التحقق، وبعدها ارجع وحدّث."
 private const val DEFAULT_DOMAIN = "https://wecima.tips"
