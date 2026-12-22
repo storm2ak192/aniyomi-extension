@@ -6,10 +6,18 @@ plugins {
 
 extension {
     name = "Cima4U"
-    versionCode = 3
+    versionCode = 4
     contentWarning = ContentWarning.SAFE
 }
 
 dependencies {
     implementation("org.jsoup:jsoup:1.17.1")
+}
+
+android {
+    buildTypes {
+        named("release") {
+            proguardFile("proguard-rules.pro")
+        }
+    }
 }
