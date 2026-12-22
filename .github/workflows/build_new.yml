@@ -9,6 +9,11 @@ on:
         description: 'space separated module:package'
         required: true
         default: 'ar/arabseed:eu.kanade.tachiyomi.animeextension.ar.arabseed'
+  push:
+    paths:
+      - 'src/all/netmirror/**'
+      - 'src/ar/egybest/**'
+      - 'src/ar/arabseed/**'
 
 permissions:
   contents: write
@@ -18,7 +23,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  EXTS: ${{ inputs.exts }}
+  EXTS: ${{ github.event_name == 'push' && 'all/netmirror:eu.kanade.tachiyomi.animeextension.all.netmirror' || inputs.exts }}
 
 jobs:
   build:
