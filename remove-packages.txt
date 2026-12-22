@@ -1,2 +1,2 @@
 # Packages that should no longer be published (source stays in the history).
-eu.kanade.tachiyomi.animeextension.all.netmirror
+eu.kanade.tachiyomi.animeextension.ar.cima4u
