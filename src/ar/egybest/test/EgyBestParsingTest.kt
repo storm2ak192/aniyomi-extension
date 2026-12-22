@@ -110,6 +110,24 @@ class EgyBestParsingTest {
         assertNull(EgyBestParsing.mediaUrl("<html>nothing here</html>"))
     }
 
+    // A packed script the way the site's players ship one: the address only exists after unpacking.
+    private val packedPlayer =
+        """<html><body><script>eval(function(p,a,c,k,e,d){e=function(c){return c};if(!''.replace(/^/,String)){while(c--){d[c]=k[c]||c}k=[function(e){return d[e]}];e=function(){return'\\w+'};c=1};while(c--){if(k[c]){p=p.replace(new RegExp('\\b'+e(c)+'\\b','g'),k[c])}}return p}('0="1";2.3("4").5="6"',62,7,'url|https://cdn.example.com/a/master.m3u8|document|getElementById|v|src|'.split('|'),0,{}))</script></body></html>"""
+
+    @Test
+    fun packedScriptUnpacksToItsAddress() {
+        val unpacked = EgyBestParsing.unpackPacker(packedPlayer)
+        assertTrue(unpacked, unpacked.contains("https://cdn.example.com/a/master.m3u8"))
+        assertEquals("https://cdn.example.com/a/master.m3u8", EgyBestParsing.directMedia(unpacked))
+        assertEquals("", EgyBestParsing.unpackPacker("<script>var a = 1;</script>"))
+    }
+
+    @Test
+    fun escapedAddressesAreReadFromJsonPayloads() {
+        val json = """<script>var player = {"file":"https:\/\/cdn.example.com\/v\/movie.mp4?token=1\u0026exp=2"};</script>"""
+        assertEquals("https://cdn.example.com/v/movie.mp4?token=1&exp=2", EgyBestParsing.directMedia(json))
+    }
+
     @Test
     fun masterPlaylistSplitsIntoQualities() {
         val variants = EgyBestParsing.variants(master, "https://cdn.example.com/hls/master.m3u8")
