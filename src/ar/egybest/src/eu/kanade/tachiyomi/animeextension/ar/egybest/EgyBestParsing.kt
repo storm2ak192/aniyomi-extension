@@ -28,6 +28,7 @@ internal object EgyBestParsing {
     private val MEDIA_URL = Regex("""https?://[^\s"'<>\\]+\.(?:m3u8|mp4)[^\s"'<>\\]*""")
     private val VARIANT_RESOLUTION = Regex("""RESOLUTION=\d+x(\d+)""")
     private val ORIGIN = Regex("""^(https?://[^/]+)""")
+    private val WORD = Regex("""\w+""")
 
     fun doc(html: String, baseUrl: String): Document = Jsoup.parse(html, baseUrl)
 
@@ -127,6 +128,39 @@ internal object EgyBestParsing {
     fun mediaUrl(html: String): String? {
         val unescaped = html.replace("\\/", "/")
         return MEDIA_URL.find(unescaped)?.value?.takeIf { it.startsWith("http") }
+    }
+
+    /** The address a page states outright, or the first one a packed script hides. */
+    fun directMedia(html: String): String? {
+        val unescaped = html.replace("\\/", "/").replace("\\u0026", "&")
+        return MEDIA_URL.find(unescaped)?.value
+    }
+
+    /**
+     * Unpacks a script compressed by the p.a.c.k.e.r wrapper that most of the site's players use.
+     */
+    fun unpackPacker(script: String): String {
+        val packed = script.substringAfter("}('", "").substringBefore(".split('|'),0,{}))")
+        if (packed.isEmpty()) return ""
+        val data = packed.substringBefore("',")
+        val dictionary = packed.substringAfter("',").substringAfter("'").substringBefore("'").split("|")
+        if (data.isEmpty() || dictionary.isEmpty()) return ""
+        return WORD.replace(data) { match ->
+            val index = parseRadix62(match.value)
+            dictionary.getOrNull(index)?.ifEmpty { match.value } ?: match.value
+        }
+    }
+
+    private fun parseRadix62(text: String): Int {
+        var result = 0
+        for (ch in text) {
+            result = result * 62 + when {
+                ch <= '9' -> ch - '0'
+                ch >= 'a' -> ch - ('a' - 10)
+                else -> ch - ('A' - 36)
+            }
+        }
+        return result
     }
 
     fun variants(master: String, playlistUrl: String): List<Pair<String, Int?>> {
