@@ -6,7 +6,7 @@ plugins {
 
 extension {
     name = "Cima4U"
-    versionCode = 1
+    versionCode = 2
     contentWarning = ContentWarning.SAFE
 }
 
