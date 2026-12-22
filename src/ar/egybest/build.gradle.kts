@@ -6,7 +6,7 @@ plugins {
 
 extension {
     name = "EgyBest"
-    versionCode = 2
+    versionCode = 3
     contentWarning = ContentWarning.SAFE
 }
 
