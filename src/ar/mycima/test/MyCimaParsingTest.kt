@@ -121,4 +121,22 @@ class MyCimaParsingTest {
         assertEquals("https://cdn.example.com/movie/720.mp4?t=1", MyCimaParsing.mediaUrl(html))
     }
 
+
+    @Test
+    fun searchMatchingIgnoresArabicSpellingVariants() {
+        val card = MyCimaParsing.Card("مشاهدة مسلسل أحمد المثال", "https://wecima.tips/watch/ahmed", null)
+        assertTrue(MyCimaParsing.matches(card, "احمد"))
+        assertTrue(MyCimaParsing.matches(card, "أحمد"))
+        assertTrue(MyCimaParsing.matches(card, "المثال"))
+        assertTrue(!MyCimaParsing.matches(card, "بيت بابا"))
+    }
+
+    @Test
+    fun searchMatchingFallsBackToTheSlug() {
+        val card = MyCimaParsing.Card("مشاهدة فيلم مترجم", "https://wecima.tips/watch/omega-2026-movie", null)
+        assertTrue(MyCimaParsing.matches(card, "omega"))
+        assertTrue(MyCimaParsing.matches(card, "Omega 2026"))
+        assertTrue(!MyCimaParsing.matches(card, "godzilla"))
+    }
+
 }
