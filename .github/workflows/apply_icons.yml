@@ -1,11 +1,12 @@
 name: Apply site icons
 
-# Fetches each module's own site icon and writes it as the extension's launcher icon.
-# Triggered by a change to icons/sources.txt (one line per module: `<module>|<image url>`).
+# Writes each extension's launcher icon from the site's own logo, kept in this repo as base64
+# (`icons/<lang>__<name>.b64`, the PNG of the site's icon), so the build never depends on the
+# site being reachable from a runner. Triggered by a change to any of those files.
 on:
   push:
     paths:
-      - 'icons/sources.txt'
+      - 'icons/*.b64'
   workflow_dispatch:
 
 permissions:
@@ -24,26 +25,30 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Fetch and render each icon
+      - name: Render each icon into its mipmaps
         run: |
           set -euo pipefail
-          while IFS='|' read -r module url; do
-            [ -n "${module:-}" ] || continue
-            case "$module" in \#*) continue;; esac
+          for file in icons/*.b64; do
+            [ -e "$file" ] || continue
+            stem=$(basename "$file" .b64)
+            module=$(echo "$stem" | sed 's|__|/|')
             dir="src/$module/res"
-            test -d "$dir" || { echo "no res dir for $module"; continue; }
-            src="$RUNNER_TEMP/icon-$(echo "$module" | tr '/' '-')"
-            curl -sfL --retry 2 -A 'Mozilla/5.0' -o "$src" "$url"
-            echo "$module <- $url ($(stat -c%s "$src") bytes)"
+            if [ ! -d "$dir" ]; then
+              echo "no res dir for $module, skipping"
+              continue
+            fi
+            png="$RUNNER_TEMP/icon.png"
+            base64 -d "$file" > "$png"
+            echo "$module: $(stat -c%s "$png") bytes decoded"
             for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
               density="${pair%%:*}"
               size="${pair##*:}"
               mkdir -p "$dir/mipmap-$density"
-              # a square canvas keeps the launcher from stretching a wide logo
-              convert "$src" -background none -gravity center -resize "${size}x${size}" \
+              # a square canvas keeps a wide logo from being stretched by the launcher
+              convert "$png" -background none -gravity center -resize "${size}x${size}" \
                 -extent "${size}x${size}" "PNG32:$dir/mipmap-$density/ic_launcher.png"
             done
-          done < icons/sources.txt
+          done
           ls -l src/*/*/res/mipmap-xxxhdpi/ic_launcher.png
 
       - name: Commit the icons
