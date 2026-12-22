@@ -201,9 +201,30 @@ internal object MyCimaParsing {
 
     private fun absolute(url: String): String = if (url.startsWith("//")) "https:$url" else url
 
+
+    /** Arabic-aware normalisation for the local search the site's own search box cannot do. */
+    fun normalize(text: String): String = text
+        .lowercase()
+        .replace(HARAKAT, "")
+        .replace('\u0623', '\u0627').replace('\u0625', '\u0627').replace('\u0622', '\u0627')
+        .replace('\u0649', '\u064A').replace('\u0629', '\u0647')
+        .replace(NON_WORD, " ")
+        .trim()
+
+    /** A card matches when its title or its slug carries the query, ignoring Arabic spelling variants. */
+    fun matches(card: Card, query: String): Boolean {
+        val needle = normalize(query)
+        if (needle.isEmpty()) return false
+        if (normalize(card.title).contains(needle)) return true
+        val slug = normalize(card.url.substringAfterLast('/'))
+        return slug.contains(needle) || slug.contains(needle.replace(' ', '-'))
+    }
+
     private val EPISODE = Regex("""-s(\d+)-e(\d+)""")
     private val POSTER = Regex("""--image:\s*url\(([^)]+)\)""")
     private val ORIGIN = Regex("""^(https?://[^/]+)""")
+    private val HARAKAT = Regex("[\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]")
+    private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
     private val MEDIA = Regex("""(?:https?:)?//[^\s"'<>\\]+\.(?:m3u8|mp4)[^\s"'<>\\]*""")
     private val PASS_MD5 = Regex("""/pass_md5/[^\s"'<>]+""")
     private val PACKED = Regex(
