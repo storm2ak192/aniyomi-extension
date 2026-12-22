@@ -182,7 +182,7 @@ class Cima4U : Source() {
                 episodes += SEpisode.create().apply {
                     setUrlWithoutDomain(pathOf(ep.url))
                     name = if (sources.size > 1) "موسم ${ep.season} — ${ep.name}" else ep.name
-                    episode_number = ep.season * 100 + ep.number
+                    episode_number = (ep.season * 100 + ep.number).toFloat()
                 }
             }
         }
