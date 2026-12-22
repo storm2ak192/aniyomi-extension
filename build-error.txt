@@ -1,46 +1,4 @@
-Downloading https://services.gradle.org/distributions/gradle-9.7.0-bin.zip
-..............10%..............20%..............30%...............40%..............50%..............60%...............70%..............80%...............90%..............100%
-
-Welcome to Gradle 9.7.0!
-
-Here are the highlights of this release:
- - Isolated Projects graduates to incubating
- - Broader Configuration Cache compatibility
- - More source locations in problem reports
-
-For more details see https://docs.gradle.org/9.7.0/release-notes.html
-
-Starting a Gradle Daemon (subsequent builds will be faster)
-Configuration on demand is an incubating feature.
-Type-safe project accessors is an incubating feature.
-> Task :build-logic:checkKotlinGradlePluginConfigurationErrors SKIPPED
-> Task :build-logic:pluginDescriptors
-> Task :build-logic:processResources
-> Task :build-logic:compileKotlin
-> Task :build-logic:compileJava NO-SOURCE
-> Task :build-logic:classes
-> Task :build-logic:jar
-> Task :src:ar:cima4u:generateSourceInfo
-> Task :core:spotlessGradle
-> Task :src:ar:cima4u:spotlessGradle
-> Task :src:ar:cima4u:spotlessGradleCheck
-> Task :core:spotlessGradleCheck
-> Task :core:spotlessJava
-> Task :src:ar:cima4u:spotlessJava
-> Task :src:ar:cima4u:spotlessJavaCheck
-> Task :core:spotlessJavaCheck
-> Task :core:spotlessXml
-> Task :src:ar:cima4u:spotlessXml
-> Task :src:ar:cima4u:spotlessXmlCheck
-> Task :src:ar:cima4u:spotlessCheck
-> Task :src:ar:cima4u:preBuild
-> Task :core:spotlessXmlCheck
-> Task :src:ar:cima4u:preReleaseBuild
-> Task :core:spotlessCheck
-> Task :core:preBuild
-> Task :core:preReleaseBuild
 > Task :src:ar:cima4u:mergeReleaseJniLibFolders
-> Task :core:mergeReleaseJniLibFolders
 > Task :core:mergeReleaseNativeLibs NO-SOURCE
 > Task :core:copyReleaseJniLibsProjectOnly
 > Task :core:generateReleaseResources
@@ -55,17 +13,17 @@ Type-safe project accessors is an incubating feature.
 > Task :src:ar:cima4u:generateReleaseResources
 > Task :src:ar:cima4u:packageReleaseResources
 > Task :src:ar:cima4u:processReleaseNavigationResources
-> Task :core:javaPreCompileRelease
-> Task :src:ar:cima4u:javaPreCompileRelease
 > Task :core:prepareReleaseArtProfile
-> Task :src:ar:cima4u:mapReleaseSourceSetPaths
+> Task :core:javaPreCompileRelease
 > Task :core:mapReleaseSourceSetPaths
+> Task :src:ar:cima4u:javaPreCompileRelease FROM-CACHE
 > Task :src:ar:cima4u:mergeReleaseArtProfile
-> Task :core:parseReleaseLocalResources
+> Task :src:ar:cima4u:mapReleaseSourceSetPaths
 > Task :src:ar:cima4u:parseReleaseLocalResources
+> Task :core:parseReleaseLocalResources
 > Task :src:ar:cima4u:compileReleaseNavigationResources
-> Task :src:ar:cima4u:generateReleaseRFile
 > Task :core:generateReleaseRFile
+> Task :src:ar:cima4u:generateReleaseRFile
 > Task :core:writeReleaseAarMetadata
 > Task :src:ar:cima4u:mergeReleaseResources
 > Task :core:compileReleaseLibraryResources
@@ -79,8 +37,8 @@ Type-safe project accessors is an incubating feature.
 > Task :src:ar:cima4u:writeReleaseAppMetadata
 > Task :src:ar:cima4u:writeReleaseSigningConfigVersions
 > Task :core:extractDeepLinksRelease
-> Task :core:generateReleaseAssets UP-TO-DATE
 > Task :src:ar:cima4u:checkReleaseAarMetadata
+> Task :core:generateReleaseAssets UP-TO-DATE
 > Task :core:mergeReleaseAssets
 > Task :src:ar:cima4u:mergeReleaseAssets
 > Task :src:ar:cima4u:compressReleaseAssets
@@ -94,22 +52,36 @@ Type-safe project accessors is an incubating feature.
 > Task :core:compileReleaseJavaWithJavac NO-SOURCE
 > Task :core:mergeReleaseGeneratedProguardFiles
 > Task :core:exportReleaseConsumerProguardFiles
-> Task :core:bundleLibRuntimeToJarRelease
 > Task :core:processReleaseJavaRes
+> Task :core:bundleLibRuntimeToJarRelease
 > Task :core:bundleLibCompileToJarRelease
 
-> Task :src:ar:cima4u:compileReleaseKotlin FAILED
-e: file:///home/runner/work/aniyomi-extension/aniyomi-extension/src/ar/cima4u/src/eu/kanade/tachiyomi/animeextension/ar/cima4u/Cima4U.kt:185:36 Assignment type mismatch: actual type is 'Int', but 'Float' was expected.
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build-1797924884840.json
+> Task :src:ar:cima4u:compileReleaseKotlin
+w: file:///home/runner/work/aniyomi-extension/aniyomi-extension/src/ar/cima4u/src/eu/kanade/tachiyomi/animeextension/ar/cima4u/Cima4U.kt:38:52 Cannot access 'fi.iki.elonen.NanoHTTPD' which is a supertype of 'HttpServer'. This may be forbidden soon. Check the module classpath for missing or conflicting dependencies.
+w: file:///home/runner/work/aniyomi-extension/aniyomi-extension/src/ar/cima4u/src/eu/kanade/tachiyomi/animeextension/ar/cima4u/Cima4U.kt:147:26 This declaration overrides a deprecated member but is not marked as deprecated itself. Add the '@Deprecated' annotation or suppress the diagnostic.
+w: file:///home/runner/work/aniyomi-extension/aniyomi-extension/src/ar/cima4u/src/eu/kanade/tachiyomi/animeextension/ar/cima4u/Cima4U.kt:160:26 This declaration overrides a deprecated member but is not marked as deprecated itself. Add the '@Deprecated' annotation or suppress the diagnostic.
+w: file:///home/runner/work/aniyomi-extension/aniyomi-extension/src/ar/cima4u/src/eu/kanade/tachiyomi/animeextension/ar/cima4u/Cima4U.kt:261:55 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+
+> Task :src:ar:cima4u:compileReleaseJavaWithJavac
+> Task :src:ar:cima4u:expandReleaseArtProfileWildcards
+> Task :src:ar:cima4u:mergeReleaseGeneratedProguardFiles
+> Task :src:ar:cima4u:processReleaseJavaRes
+> Task :src:ar:cima4u:mergeReleaseJavaResource
+
+> Task :src:ar:cima4u:minifyReleaseWithR8 FAILED
+ERROR: Missing classes detected while running R8. Please add the missing classes or apply additional keep rules that are generated in /home/runner/work/aniyomi-extension/aniyomi-extension/src/ar/cima4u/build/outputs/mapping/release/missing_rules.txt.
+ERROR: R8: Missing class fi.iki.elonen.NanoHTTPD (referenced from: eu.kanade.tachiyomi.animesource.model.HttpServer)
+Missing class org.jspecify.annotations.NullMarked (referenced from: org.jsoup.helper.package-info and 9 other contexts)
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build-1797925046321.json
 
 [Incubating] Problems report is available at: file:///home/runner/work/aniyomi-extension/aniyomi-extension/build/reports/problems/problems-report.html
 
 FAILURE: Build failed with an exception.
 
 * What went wrong:
-Execution failed for task ':src:ar:cima4u:compileReleaseKotlin' (registered by plugin 'com.android.internal.application').
-> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
-   > Compilation error. See log for more details
+Execution failed for task ':src:ar:cima4u:minifyReleaseWithR8' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing com.android.build.gradle.internal.tasks.R8Task$R8Runnable
+   > Compilation failed to complete
 
 * Try:
 > Run with --info or --debug option to get more log output.
@@ -117,7 +89,7 @@ Execution failed for task ':src:ar:cima4u:compileReleaseKotlin' (registered by p
 > Get more help at https://help.gradle.org.
 
 * Exception is:
-org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':src:ar:cima4u:compileReleaseKotlin' (registered by plugin 'com.android.internal.application').
+org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':src:ar:cima4u:minifyReleaseWithR8' (registered by plugin 'com.android.internal.application').
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.lambda$executeIfValid$1(ExecuteActionsTaskExecuter.java:135)
 	at org.gradle.internal.Try$Failure.ifSuccessfulOrElse(Try.java:288)
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:133)
@@ -151,7 +123,7 @@ org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':src:ar:
 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.run(DefaultPlanExecutor.java:376)
 	at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:65)
 	at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:47)
-Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionException: A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionException: A failure occurred while executing com.android.build.gradle.internal.tasks.R8Task$R8Runnable
 	at org.gradle.workers.internal.DefaultWorkerExecutor$WorkItemExecution.waitForCompletion(DefaultWorkerExecutor.java:273)
 	at org.gradle.internal.work.DefaultAsyncWorkTracker.lambda$waitForItemsAndGatherFailures$2(DefaultAsyncWorkTracker.java:132)
 	at org.gradle.internal.Factories$1.create(Factories.java:30)
@@ -243,7 +215,7 @@ Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionExcept
 	at org.gradle.internal.execution.steps.CaptureMutableStateBeforeExecutionStep.execute(CaptureMutableStateBeforeExecutionStep.java:65)
 	at org.gradle.internal.execution.steps.CaptureMutableStateBeforeExecutionStep.execute(CaptureMutableStateBeforeExecutionStep.java:45)
 	at org.gradle.internal.execution.steps.SkipEmptyMutableWorkStep.executeWithNonEmptySources(SkipEmptyMutableWorkStep.java:210)
-	at org.gradle.internal.execution.steps.SkipEmptyMutableWorkStep.executeMutable(SkipEmptyMutableWorkStep.java:90)
+	at org.gradle.internal.execution.steps.SkipEmptyMutableWorkStep.executeMutable(SkipEmptyMutableWorkStep.java:85)
 	at org.gradle.internal.execution.steps.SkipEmptyMutableWorkStep.executeMutable(SkipEmptyMutableWorkStep.java:53)
 	at org.gradle.internal.execution.steps.MutableStep.execute(MutableStep.java:26)
 	at org.gradle.internal.execution.steps.legacy.MarkSnapshottingInputsStartedStep.execute(MarkSnapshottingInputsStartedStep.java:38)
@@ -270,9 +242,16 @@ Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionExcept
 	at org.gradle.internal.execution.impl.DefaultExecutionEngine$1.execute(DefaultExecutionEngine.java:68)
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:132)
 	... 30 more
-Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilation error. See log for more details
-	at org.jetbrains.kotlin.gradle.tasks.TasksUtilsKt.throwExceptionIfCompilationFailed(tasksUtils.kt:21)
-	at org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork.execute(BuildToolsApiCompilationWork.kt:320)
+Caused by: com.android.tools.r8.CompilationFailedException: Compilation failed to complete
+	at Version.fakeStackEntry(Version_9.3.16.java:0)
+	at com.android.tools.r8.x0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:1)
+	at com.android.tools.r8.internal.hs0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:81)
+	at com.android.tools.r8.internal.hs0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:32)
+	at com.android.tools.r8.internal.hs0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:31)
+	at com.android.tools.r8.R8.run(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:8)
+	at com.android.builder.dexing.R8Tool.runR8(r8Tool.kt:396)
+	at com.android.build.gradle.internal.tasks.R8Task$Companion.shrink(R8Task.kt:444)
+	at com.android.build.gradle.internal.tasks.R8Task$R8Runnable.execute(R8Task.kt:534)
 	at org.gradle.workers.internal.DefaultWorkerServer.execute(DefaultWorkerServer.java:68)
 	at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:64)
 	at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:61)
@@ -304,7 +283,118 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runBatch(DefaultConditionalExecutionQueue.java:163)
 	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.run(DefaultConditionalExecutionQueue.java:125)
 	... 2 more
+Caused by: com.android.tools.r8.internal.j: Missing class fi.iki.elonen.NanoHTTPD (referenced from: eu.kanade.tachiyomi.animesource.model.HttpServer)
+Missing class org.jspecify.annotations.NullMarked (referenced from: org.jsoup.helper.package-info and 9 other contexts)
+	at com.android.tools.r8.internal.gk3.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:21)
+	at com.android.tools.r8.internal.gk3.error(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:1)
+	at com.android.tools.r8.shaking.p0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:6969)
+	at com.android.tools.r8.shaking.p0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:1692)
+	at com.android.tools.r8.R8.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:2142)
+	at com.android.tools.r8.R8.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:230)
+	at com.android.tools.r8.R8.c(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:11)
+	at com.android.tools.r8.R8.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:77)
+	at com.android.tools.r8.internal.hs0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:28)
+	... 36 more
+	Suppressed: java.lang.RuntimeException: com.android.tools.r8.internal.j: Missing class fi.iki.elonen.NanoHTTPD (referenced from: eu.kanade.tachiyomi.animesource.model.HttpServer)
+Missing class org.jspecify.annotations.NullMarked (referenced from: org.jsoup.helper.package-info and 9 other contexts)
+		at com.android.tools.r8.internal.gk3.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:27)
+		at com.android.tools.r8.shaking.p0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:6971)
+		at com.android.tools.r8.shaking.p0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:1692)
+		at com.android.tools.r8.R8.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:2142)
+		at com.android.tools.r8.R8.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:230)
+		at com.android.tools.r8.R8.c(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:11)
+		at com.android.tools.r8.R8.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:77)
+		at com.android.tools.r8.internal.hs0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:28)
+		at com.android.tools.r8.R8.run(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:8)
+		at com.android.builder.dexing.R8Tool.runR8(r8Tool.kt:396)
+		at com.android.build.gradle.internal.tasks.R8Task$Companion.shrink(R8Task.kt:444)
+		at com.android.build.gradle.internal.tasks.R8Task$R8Runnable.execute(R8Task.kt:534)
+		at org.gradle.workers.internal.DefaultWorkerServer.execute(DefaultWorkerServer.java:68)
+		at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:64)
+		at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:61)
+		at org.gradle.internal.classloader.ClassLoaderUtils.executeInClassloader(ClassLoaderUtils.java:103)
+		at org.gradle.workers.internal.NoIsolationWorkerFactory$1.lambda$execute$0(NoIsolationWorkerFactory.java:61)
+		at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:44)
+		at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:41)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:210)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:205)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:67)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:60)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:167)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:60)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:54)
+		at org.gradle.workers.internal.AbstractWorker.executeWrappedInBuildOperation(AbstractWorker.java:41)
+		at org.gradle.workers.internal.NoIsolationWorkerFactory$1.execute(NoIsolationWorkerFactory.java:58)
+		at org.gradle.workers.internal.DefaultWorkerExecutor.lambda$submitWork$1(DefaultWorkerExecutor.java:169)
+		at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:264)
+		at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runExecution(DefaultConditionalExecutionQueue.java:191)
+		at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.access$600(DefaultConditionalExecutionQueue.java:112)
+		at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner$1.run(DefaultConditionalExecutionQueue.java:168)
+		at org.gradle.internal.Factories$1.create(Factories.java:30)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.lambda$runAndReleaseLocks$0(DefaultWorkerLeaseService.java:302)
+		at org.gradle.internal.work.ResourceLockStatistics$1.measure(ResourceLockStatistics.java:43)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.runAndReleaseLocks(DefaultWorkerLeaseService.java:300)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.withLocksAcquired(DefaultWorkerLeaseService.java:296)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.withLocks(DefaultWorkerLeaseService.java:288)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:131)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:137)
+		at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runBatch(DefaultConditionalExecutionQueue.java:163)
+		at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.run(DefaultConditionalExecutionQueue.java:125)
+		at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:539)
+		at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:264)
+		at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:65)
+		at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:47)
+		at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+		at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
+		at java.base/java.lang.Thread.run(Thread.java:840)
+	Caused by: java.lang.Throwable: [CIRCULAR REFERENCE: com.android.tools.r8.internal.j: Missing class fi.iki.elonen.NanoHTTPD (referenced from: eu.kanade.tachiyomi.animesource.model.HttpServer)
+Missing class org.jspecify.annotations.NullMarked (referenced from: org.jsoup.helper.package-info and 9 other contexts)]
+		at com.android.tools.r8.internal.gk3.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:21)
+		at com.android.tools.r8.internal.gk3.error(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:1)
+		at com.android.tools.r8.shaking.p0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:6969)
+		at com.android.tools.r8.shaking.p0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:1692)
+		at com.android.tools.r8.R8.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:2142)
+		at com.android.tools.r8.R8.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:230)
+		at com.android.tools.r8.R8.c(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:11)
+		at com.android.tools.r8.R8.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:77)
+		at com.android.tools.r8.internal.hs0.a(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:28)
+		at com.android.tools.r8.R8.run(R8_9.3.16_058f5a5645a67d5d5935d3f75a14d281888acff68c582db110f8fef2407ef577:8)
+		at com.android.builder.dexing.R8Tool.runR8(r8Tool.kt:396)
+		at com.android.build.gradle.internal.tasks.R8Task$Companion.shrink(R8Task.kt:444)
+		at com.android.build.gradle.internal.tasks.R8Task$R8Runnable.execute(R8Task.kt:534)
+		at org.gradle.workers.internal.DefaultWorkerServer.execute(DefaultWorkerServer.java:68)
+		at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:64)
+		at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:61)
+		at org.gradle.internal.classloader.ClassLoaderUtils.executeInClassloader(ClassLoaderUtils.java:103)
+		at org.gradle.workers.internal.NoIsolationWorkerFactory$1.lambda$execute$0(NoIsolationWorkerFactory.java:61)
+		at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:44)
+		at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:41)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:210)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:205)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:67)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:60)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:167)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:60)
+		at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:54)
+		at org.gradle.workers.internal.AbstractWorker.executeWrappedInBuildOperation(AbstractWorker.java:41)
+		at org.gradle.workers.internal.NoIsolationWorkerFactory$1.execute(NoIsolationWorkerFactory.java:58)
+		at org.gradle.workers.internal.DefaultWorkerExecutor.lambda$submitWork$1(DefaultWorkerExecutor.java:169)
+		at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runExecution(DefaultConditionalExecutionQueue.java:191)
+		at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.access$600(DefaultConditionalExecutionQueue.java:112)
+		at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner$1.run(DefaultConditionalExecutionQueue.java:168)
+		at org.gradle.internal.Factories$1.create(Factories.java:30)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.lambda$runAndReleaseLocks$0(DefaultWorkerLeaseService.java:302)
+		at org.gradle.internal.work.ResourceLockStatistics$1.measure(ResourceLockStatistics.java:43)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.runAndReleaseLocks(DefaultWorkerLeaseService.java:300)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.withLocksAcquired(DefaultWorkerLeaseService.java:296)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.withLocks(DefaultWorkerLeaseService.java:288)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:131)
+		at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:137)
+		at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runBatch(DefaultConditionalExecutionQueue.java:163)
+		at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.run(DefaultConditionalExecutionQueue.java:125)
+		at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:65)
+		at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:47)
 
 
-BUILD FAILED in 1m 12s
-68 actionable tasks: 68 executed
+BUILD FAILED in 1m 53s
+74 actionable tasks: 73 executed, 1 from cache
