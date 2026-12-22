@@ -103,4 +103,22 @@ class MyCimaParsingTest {
         assertTrue(MyCimaParsing.isEpisode("https://wecima.tips/watch/byt-baba-s02-e18"))
         assertEquals(false, MyCimaParsing.isEpisode("https://wecima.tips/watch/omega-2026-movie"))
     }
+
+    /** The mixdrop player as the site serves it: the address only exists inside the packed script. */
+    private val packedPlayer = """<html><body><script>eval(function(p,a,c,k,e,d){e=function(c){return c};if(!''.replace(/^/,String)){while(c--){d[c]=k[c]||c}k=[function(e){return d[e]}];e=function(){return'\\w+'};c=1};while(c--){if(k[c]){p=p.replace(new RegExp('\\b'+e(c)+'\\b','g'),k[c])}}return p}('0.25="//2.6.5/24/4.23";0.22=" ";0.21="//2.6.5/20/4.3?19=18&17=16&15=14";0.13="12.3";0.11="2";0.10="";0.9=1;0.8="";0.7="";',10,26,'MDCore||92xseh0ry|mp4|ell906mluqx813m|net|mxcontent|referrer|adTagUrl|chromeInject|remotesub|vserver|19ebf71eb1fa996d2593923cb37d9688|vfile|1797979891|_t|1797995364|e|5XfBYf3SwYzsN3IHvp7Z5Q|s|v2|wurl|furl|jpg|thumbs|poster'.split('|'),0,{}))</script></body></html>"""
+
+    @Test
+    fun packedPlayersGiveUpTheirAddress() {
+        assertEquals(
+            "https://92xseh0ry.mxcontent.net/v2/ell906mluqx813m.mp4?s=5XfBYf3SwYzsN3IHvp7Z5Q&e=1797995364&_t=1797979891",
+            MyCimaParsing.mediaUrl(packedPlayer),
+        )
+    }
+
+    @Test
+    fun protocolRelativeAddressesBecomeHttps() {
+        val html = """<video><source src="//cdn.example.com/movie/720.mp4?t=1"></video>"""
+        assertEquals("https://cdn.example.com/movie/720.mp4?t=1", MyCimaParsing.mediaUrl(html))
+    }
+
 }
