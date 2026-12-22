@@ -1,0 +1,60 @@
+name: Apply site icons
+
+# Fetches each module's own site icon and writes it as the extension's launcher icon.
+# Triggered by a change to icons/sources.txt (one line per module: `<module>|<image url>`).
+on:
+  push:
+    paths:
+      - 'icons/sources.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apply-icons
+  cancel-in-progress: true
+
+jobs:
+  icons:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch and render each icon
+        run: |
+          set -euo pipefail
+          while IFS='|' read -r module url; do
+            [ -n "${module:-}" ] || continue
+            case "$module" in \#*) continue;; esac
+            dir="src/$module/res"
+            test -d "$dir" || { echo "no res dir for $module"; continue; }
+            src="$RUNNER_TEMP/icon-$(echo "$module" | tr '/' '-')"
+            curl -sfL --retry 2 -A 'Mozilla/5.0' -o "$src" "$url"
+            echo "$module <- $url ($(stat -c%s "$src") bytes)"
+            for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+              density="${pair%%:*}"
+              size="${pair##*:}"
+              mkdir -p "$dir/mipmap-$density"
+              # a square canvas keeps the launcher from stretching a wide logo
+              convert "$src" -background none -gravity center -resize "${size}x${size}" \
+                -extent "${size}x${size}" "PNG32:$dir/mipmap-$density/ic_launcher.png"
+            done
+          done < icons/sources.txt
+          ls -l src/*/*/res/mipmap-xxxhdpi/ic_launcher.png
+
+      - name: Commit the icons
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions"
+          git config user.email "action@github.com"
+          git add -A src
+          if [ -n "$(git status --porcelain)" ]; then
+            git commit -q -m "Use each site's own icon for the extension"
+            git push
+          else
+            echo "icons unchanged"
+          fi
