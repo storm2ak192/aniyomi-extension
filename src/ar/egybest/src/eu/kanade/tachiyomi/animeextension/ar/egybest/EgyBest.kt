@@ -10,11 +10,14 @@ import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.HttpServer
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
+import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import extensions.utils.QualityUtils
 import extensions.utils.Source
 import extensions.utils.get
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.nodes.Document
@@ -206,48 +209,66 @@ class EgyBest : Source() {
     override suspend fun getHosterList(episode: SEpisode): List<Hoster> {
         val url = abs(episode.url)
         val html = getHtml(url) ?: return emptyList()
-        return EgyBestParsing.servers(html, url).map { server ->
-            Hoster(hosterUrl = server.link, hosterName = server.name)
-        }
+        return EgyBestParsing.servers(html, url)
+            // The players that answer a plain request come first, so the working ones are on top
+            .sortedBy { server ->
+                HOST_ORDER.indexOfFirst { server.link.contains(it) }.takeIf { it >= 0 } ?: HOST_ORDER.size
+            }
+            .map { server -> Hoster(hosterUrl = server.link, hosterName = server.name) }
     }
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
         val link = hoster.hosterUrl
         val label = hoster.hosterName
-        val mediaUrl = resolve(link) ?: return emptyList()
-        return expand(mediaUrl, label)
+        val media = withContext(Dispatchers.IO) {
+            EgyBestExtractors.videos(client, headers(link), link, label)
+        }
+        if (media.isEmpty()) return emptyList()
+
+        val result = mutableListOf<Video>()
+        for (item in media) {
+            val subtitles = item.subtitles.map { Track(it.url, it.lang) }
+            val title = item.label?.takeIf { it.isNotBlank() } ?: label
+            if (!item.url.contains(".m3u8")) {
+                result += Video(
+                    videoUrl = item.url,
+                    videoTitle = title,
+                    headers = headers(link),
+                    subtitleTracks = subtitles,
+                )
+            } else {
+                result += expand(item.url, title, subtitles, link)
+            }
+        }
+        return result
     }
 
-    /** Read the embed page, then the page its own iframe points at, for a playable address. */
-    private suspend fun resolve(embedUrl: String): String? {
-        val html = getHtml(embedUrl, "$baseUrl/") ?: return null
-        EgyBestParsing.mediaUrl(html)?.let { return it }
-        val inner = EgyBestParsing.iframeSrc(html) ?: return null
-        val innerUrl = EgyBestParsing.absolute(inner, embedUrl)
-        val innerHtml = getHtml(innerUrl, embedUrl) ?: return null
-        return EgyBestParsing.mediaUrl(innerHtml)
-    }
-
-    private suspend fun expand(url: String, label: String): List<Video> {
-        val headers = Headers.Builder()
-            .add("User-Agent", userAgent)
-            .add("Referer", "$baseUrl/")
-            .build()
+    private suspend fun expand(
+        url: String,
+        label: String,
+        subtitles: List<Track> = emptyList(),
+        referer: String = "$baseUrl/",
+    ): List<Video> {
+        val videoHeaders = headers(referer)
 
         if (!url.contains(".m3u8")) {
-            return listOf(Video(videoUrl = url, videoTitle = label, headers = headers))
+            return listOf(Video(url, label, headers = videoHeaders, subtitleTracks = subtitles))
         }
 
-        val playlist = getHtml(url, "$baseUrl/") ?: return listOf(Video(url, label, headers = headers))
+        val playlist = getHtml(url, referer)
+            ?: return listOf(Video(url, label, headers = videoHeaders, subtitleTracks = subtitles))
         val variants = EgyBestParsing.variants(playlist, url)
-        if (variants.isEmpty()) return listOf(Video(url, label, headers = headers))
+        if (variants.isEmpty()) {
+            return listOf(Video(url, label, headers = videoHeaders, subtitleTracks = subtitles))
+        }
 
         return variants.map { (variantUrl, height) ->
             Video(
                 videoUrl = variantUrl,
                 videoTitle = listOfNotNull(label, height?.let { "${it}p" }).joinToString(" "),
                 resolution = height,
-                headers = headers,
+                headers = videoHeaders,
+                subtitleTracks = subtitles,
             )
         }
     }
@@ -266,6 +287,8 @@ internal val CATEGORIES = listOf(
     EgyBest.Category("أفلام أنمي", "category/افلام-انمي"),
     EgyBest.Category("مسلسلات أنمي", "category/مسلسلات-انمي"),
 )
+
+private val HOST_ORDER = listOf("vidara", "gasobni", "streamtape", "voe", "uqload", "bysesayeveum", "ok.ru", "vk.")
 
 private const val DEFAULT_DOMAIN = "https://egbest.net"
 private const val PREF_DOMAIN = "domain"
