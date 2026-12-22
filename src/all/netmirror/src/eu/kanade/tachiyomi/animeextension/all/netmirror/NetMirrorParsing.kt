@@ -121,4 +121,4 @@ internal object NetMirrorParsing {
         }
 }
 
-// no-op comment: also exercises the push-triggered build path
+// no-op comment: exercises the push-triggered build path (fetch-depth fix)
