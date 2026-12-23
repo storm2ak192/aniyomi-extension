@@ -117,7 +117,7 @@ jobs:
             dir="$GITHUB_WORKSPACE/src/$m"
             test -d "$dir"
             SRC=$(find "$dir/src" -name '*Parsing.kt' | tr '\n' ' ')
-            TEST=$(find "$dir/test" -name '*ParsingTest.kt' 2>/dev/null | head -1)
+            TEST=$(find "$dir/test" -name '*ParsingTest.kt' 2>/dev/null | head -1 || true)
             if [ -z "$SRC" ] || [ -z "$TEST" ]; then echo "no parsing tests in $m"; continue; fi
             TESTNAME=$(basename "$TEST" .kt)
             kotlinc/bin/kotlinc -nowarn -cp "$CP" -d out $SRC "$TEST"
