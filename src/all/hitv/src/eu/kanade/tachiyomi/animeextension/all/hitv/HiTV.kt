@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
+import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
@@ -19,6 +20,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -29,11 +32,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -107,6 +112,238 @@ class HiTV : Source() {
                 true
             }
         }.also(screen::addPreference)
+        SwitchPreferenceCompat(screen.context).apply {
+            key = PREF_CLEAR_INDEX
+            title = "Clear the local search index"
+            summary = "The extension keeps a small index of the titles you browse, so it can find the ones HiTV's own search misses. Turn this on to erase it."
+            setDefaultValue(false)
+            setOnPreferenceChangeListener { _, value ->
+                if (value == true) {
+                    idxLoad()
+                    idx.clear()
+                    idxSaveSoon()
+                    Toast.makeText(screen.context, "Local index cleared", Toast.LENGTH_SHORT).show()
+                }
+                false
+            }
+        }.also(screen::addPreference)
+    }
+
+    // =========================== Local index ==============================
+    //
+    // HiTV's own search index is incomplete: some whole titles (Riverdale, and several of
+    // HiTV's own "most watched") are not in it at all, so typing their exact name returns
+    // nothing or unrelated titles. This keeps a small index on the device of every title
+    // seen while browsing (popular, search results, title pages, related lists) and searches
+    // that together with the server, so those titles stay findable.
+
+    private class Idx(
+        val url: String,
+        val names: MutableList<String>,
+        var root: String?,
+        var thumb: String?,
+        var type: Int,
+        var year: Int,
+        var score: Double,
+        var season: Int,
+        var at: Long,
+    )
+
+    private val idxFile by lazy { File(context.filesDir, "hitv-local-index.json") }
+    private val idx = ConcurrentHashMap<String, Idx>()
+
+    @Volatile
+    private var idxLoaded = false
+    private var idxDirty = false
+    private val idxSaver = Executors.newSingleThreadExecutor { r -> Thread(r).apply { isDaemon = true } }
+    private val idxSaveQueued = AtomicBoolean(false)
+
+    private fun idxLoad() {
+        if (idxLoaded) return
+        synchronized(idx) {
+            if (idxLoaded) return
+            idxLoaded = true
+            try {
+                if (!idxFile.isFile) return
+                val arr = Json.parseToJsonElement(idxFile.readText()) as? JsonArray ?: return
+                for (el in arr) {
+                    val o = el as? JsonObject ?: continue
+                    val url = o.str("u") ?: continue
+                    val names = (o["n"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                    idx[url] = Idx(
+                        url = url,
+                        names = names.toMutableList(),
+                        root = o.str("r"),
+                        thumb = o.str("t"),
+                        type = o.str("y")?.toIntOrNull() ?: 0,
+                        year = o.str("yr")?.toIntOrNull() ?: 0,
+                        score = o.str("s")?.toDoubleOrNull() ?: 0.0,
+                        season = o.str("sn")?.toIntOrNull() ?: 0,
+                        at = o.str("d")?.toLongOrNull() ?: 0L,
+                    )
+                }
+            } catch (_: Exception) {
+                idx.clear()
+            }
+        }
+    }
+
+    private fun idxWrite() {
+        try {
+            val keep = idx.values.sortedByDescending { it.at }.take(IDX_MAX)
+            if (keep.size < idx.size) {
+                val kept = keep.mapTo(HashSet()) { it.url }
+                idx.keys.filter { it !in kept }.forEach { idx.remove(it) }
+            }
+            val arr = buildJsonArray {
+                keep.forEach { e ->
+                    add(
+                        buildJsonObject {
+                            put("u", JsonPrimitive(e.url))
+                            put("n", buildJsonArray { e.names.forEach { add(JsonPrimitive(it)) } })
+                            put("r", JsonPrimitive(e.root))
+                            put("t", JsonPrimitive(e.thumb))
+                            put("y", JsonPrimitive(e.type))
+                            put("yr", JsonPrimitive(e.year))
+                            put("s", JsonPrimitive(e.score))
+                            put("sn", JsonPrimitive(e.season))
+                            put("d", JsonPrimitive(e.at))
+                        },
+                    )
+                }
+            }
+            val tmp = File(idxFile.parentFile, idxFile.name + ".tmp")
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(idxFile)) {
+                idxFile.delete()
+                tmp.renameTo(idxFile)
+            }
+        } catch (_: Exception) {
+            // a failed save only costs index entries; nothing else depends on it
+        }
+    }
+
+    private fun idxSaveSoon() {
+        idxDirty = true
+        if (idxSaveQueued.compareAndSet(false, true)) {
+            idxSaver.execute {
+                try {
+                    Thread.sleep(4000)
+                } catch (_: InterruptedException) {
+                }
+                idxSaveQueued.set(false)
+                if (idxDirty) {
+                    idxDirty = false
+                    idxWrite()
+                }
+            }
+        }
+    }
+
+    private fun idxRecord(url: String, name: String?, thumb: String?, type: Int, year: Int, score: Double, season: Int, root: String?) {
+        if (url.isBlank() || !url.contains("/")) return
+        idxLoad()
+        val e = idx.getOrPut(url) { Idx(url, mutableListOf(), null, null, type, year, score, season, 0L) }
+        if (!name.isNullOrBlank()) {
+            val n = name.trim()
+            if (n.length >= 2) {
+                e.names.remove(n)
+                e.names.add(0, n)
+                while (e.names.size > 3) e.names.removeAt(e.names.size - 1)
+            }
+        }
+        if (!thumb.isNullOrBlank()) e.thumb = thumb
+        if (type != 0) e.type = type
+        if (year > 0) e.year = year
+        if (score > 0) e.score = score
+        if (season > 0) e.season = season
+        if (!root.isNullOrBlank()) e.root = root
+        e.at = System.currentTimeMillis()
+        idxSaveSoon()
+    }
+
+    /** Records a title page: both names, the series it belongs to, and the seasons HiTV lists under it. */
+    private fun idxRecordDetail(url: String, d: JsonObject) {
+        val type = d["category"]?.jsonPrimitive?.intOrNull ?: 0
+        val name = d.str("name")
+        val en = d.str("enName")
+        val season = d["seriesNo"]?.jsonPrimitive?.intOrNull ?: 0
+        val year = d.str("year")?.toIntOrNull() ?: d.str("releaseTime")?.toIntOrNull() ?: 0
+        val score = d.str("score")?.toDoubleOrNull() ?: 0.0
+        val thumb = d.str("coverVerticalUrl") ?: d.str("coverHorizontalUrl")
+        val base = d.str("aliasName")?.takeIf { it.isNotBlank() }
+            ?: en?.takeIf { it.isNotBlank() }
+            ?: name.orEmpty()
+        val root = norm(hv_seasonless(base)).ifBlank { null }
+        idxRecord(url, name, thumb, type, year, score, season, root)
+        if (!en.isNullOrBlank() && !en.equals(name, true)) idxRecord(url, en, null, type, year, score, season, null)
+        (d["refList"] as? JsonArray).orEmpty().forEach { r ->
+            val o = r as? JsonObject ?: return@forEach
+            val a = toAnime(o) ?: return@forEach
+            val t = o["category"]?.jsonPrimitive?.intOrNull ?: type
+            idxRecord(a.url, a.title, a.thumbnail_url, t, 0, 0.0, 0, root)
+        }
+    }
+
+    /** The series a saved title belongs to, so a season listed under an Arabic name still matches an English search. */
+    private fun idxRoot(url: String): String? {
+        idxLoad()
+        return idx[url]?.root
+    }
+
+    /** Titles already on the device that match what was typed, plus the rest of any series that matched. */
+    private fun localSearch(nq: String, tokens: List<String>): List<Meta> {
+        if (nq.isEmpty()) return emptyList()
+        idxLoad()
+        if (idx.isEmpty()) return emptyList()
+        val out = ArrayList<Meta>()
+        val hits = HashSet<String>()
+        val roots = HashSet<String>()
+        for (e in idx.values) {
+            var best = 0
+            for (n in e.names) best = maxOf(best, relevance(n, nq, tokens))
+            e.root?.let { best = maxOf(best, relevance(it, nq, tokens)) }
+            if (best < 40) continue
+            hits += e.url
+            e.root?.let { roots += it }
+            out += idxMeta(e)
+        }
+        // A season found by its own name brings the rest of its series, even when they are
+        // listed under another language (Riverdale S1 is saved as «ريفرديل»).
+        if (roots.isNotEmpty()) {
+            for (e in idx.values) {
+                val r = e.root ?: continue
+                if (r !in roots || e.url in hits) continue
+                out += idxMeta(e)
+            }
+        }
+        return out
+    }
+
+    private fun idxMeta(e: Idx): Meta {
+        e.names.firstOrNull()?.let { hv_titles["${e.url}|ar"] = it }
+        e.names.lastOrNull()?.let { hv_titles["${e.url}|en"] = it }
+        val a = SAnime.create().apply {
+            url = e.url
+            title = e.names.firstOrNull() ?: e.url
+            thumbnail_url = e.thumb
+            if (e.season > 0) season_number = e.season.toDouble()
+        }
+        return Meta(a, e.type, emptyList(), emptyList(), e.year, e.score)
+    }
+
+    /** A pasted HiTV link, a "1/6502" pair or a long bare id, so it can be opened straight away. */
+    private fun parseTarget(raw: String): String? {
+        val s = raw.trim()
+        if (s.isEmpty() || s.length > 300) return null
+        Regex("^(?:hitv\\s*:)?\\s*(\\d{1,2})\\s*/\\s*(\\d{2,9})$", RegexOption.IGNORE_CASE)
+            .find(s)?.let { return "${it.groupValues[1]}/${it.groupValues[2]}" }
+        if (s.contains("hitv", true) || s.startsWith("http", true)) {
+            Regex("(\\d{1,2})/(\\d{2,9})").find(s)?.let { return "${it.groupValues[1]}/${it.groupValues[2]}" }
+            Regex("[?&](?:id|contentId|content_id)=(\\d{2,9})").find(s)?.let { return "1/${it.groupValues[1]}" }
+        }
+        if (s.matches(Regex("\\d{5,9}"))) return "1/$s"
+        return null
     }
 
     // =============================== Signing ==============================
@@ -265,11 +502,13 @@ class HiTV : Source() {
         val id = o.str("id") ?: return null
         val title = o.str("name") ?: return null
         val cat = o["domainType"]?.jsonPrimitive?.intOrNull ?: o["category"]?.jsonPrimitive?.intOrNull ?: 0
-        return SAnime.create().apply {
+        val anime = SAnime.create().apply {
             url = "$cat/$id"
             this.title = title
             thumbnail_url = o.str("coverVerticalUrl") ?: o.str("coverHorizontalUrl")
         }
+        idxRecord(anime.url, title, anime.thumbnail_url, cat, 0, 0.0, 0, null)
+        return anime
     }
 
     private class Meta(val anime: SAnime, val type: Int, val tags: List<String>, val areas: List<String>, val year: Int, val score: Double)
@@ -277,9 +516,10 @@ class HiTV : Source() {
     private fun toMeta(o: JsonObject): Meta? {
         val a = toAnime(o) ?: return null
         fun names(k: String) = (o[k] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.str("name")?.trim() }
+        val type = o["domainType"]?.jsonPrimitive?.intOrNull ?: o["category"]?.jsonPrimitive?.intOrNull ?: 0
         return Meta(
             a,
-            o["domainType"]?.jsonPrimitive?.intOrNull ?: 0,
+            type,
             names("categoryTag"),
             names("areas"),
             o.str("releaseTime")?.toIntOrNull() ?: 0,
@@ -322,6 +562,7 @@ class HiTV : Source() {
         val d = res["data"] as? JsonObject
             ?: throw Exception("HiTV: title not found (${res["msg"]?.jsonPrimitive?.contentOrNull.orEmpty()})")
         d.str("name")?.let { hv_titles["$url|$lang"] = it }
+        idxRecordDetail(url, d)
         hv_detailCache[key] = System.currentTimeMillis() to d
         return d
     }
@@ -339,7 +580,25 @@ class HiTV : Source() {
 
     // ============================ Smart search ============================
 
-    private fun norm(s: String) = s.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    private fun norm(s: String): String {
+        val sb = StringBuilder(s.length)
+        for (ch in s.lowercase(Locale.ROOT)) {
+            when (ch) {
+                '\u0623', '\u0625', '\u0622', '\u0671', '\u0672', '\u0673', '\u0675' -> sb.append('\u0627')
+                '\u0629' -> sb.append('\u0647')
+                '\u0649', '\u0626' -> sb.append('\u064A')
+                '\u0624' -> sb.append('\u0648')
+                '\u06A9' -> sb.append('\u0643')
+                '\u06CC' -> sb.append('\u064A')
+                else -> {
+                    val c = ch.code
+                    val mark = c in 0x064B..0x065F || c == 0x0670 || c == 0x0640
+                    if (!mark) sb.append(if (ch.isLetterOrDigit()) ch else ' ')
+                }
+            }
+        }
+        return sb.toString().trim().replace(Regex(" {2,}"), " ")
+    }
 
     private fun lev(a: String, b: String): Int {
         if (a == b) return 0
@@ -395,8 +654,20 @@ class HiTV : Source() {
         val sig = tokens.filter { it !in STOP_WORDS && it.length > 1 }.ifEmpty { tokens }
         val seen = LinkedHashMap<String, Meta>()
         fun add(l: List<Meta>?) = l?.forEach { seen.putIfAbsent(it.anime.url, it) }
-        fun score(m: Meta) = LANGS.maxOf { l ->
-            hv_titles["${m.anime.url}|$l"]?.let { relevance(it, nq, sig) } ?: 0
+        fun score(m: Meta) = maxOf(
+            LANGS.maxOf { l -> hv_titles["${m.anime.url}|$l"]?.let { relevance(it, nq, sig) } ?: 0 },
+            idxRoot(m.anime.url)?.let { relevance(it, nq, sig) } ?: 0,
+        )
+
+        // A pasted HiTV link or id opens that title straight away.
+        parseTarget(raw)?.let { target ->
+            val m = runCatching { toMeta(hv_detailOf(target)) }.getOrNull()
+                ?: if (target.startsWith("1/")) {
+                    runCatching { toMeta(hv_detailOf("0/" + target.removePrefix("1/"))) }.getOrNull()
+                } else {
+                    null
+                }
+            if (m != null) return listOf(m)
         }
 
         // Both languages at once, so the same words find the same titles however they are typed.
@@ -417,6 +688,22 @@ class HiTV : Source() {
             val jobs = variants.filter { it.length >= 2 }.take(6).flatMap { v -> LANGS.map { l -> { fetch(v, 100, l) } } }
             hv_par(jobs).forEach(::add)
         }
+
+        // Titles already seen on this device: HiTV's own index is missing some of them.
+        add(localSearch(nq, sig))
+
+        // A hit that belongs to a series brings its other seasons with it, because HiTV keeps
+        // them in that title's related list. So searching a series name lists every season.
+        val seeds = seen.values
+            .filter { it.type == 1 }
+            .sortedByDescending { score(it) }
+            .filter { score(it) >= 40 }
+            .take(3)
+        if (seeds.isNotEmpty()) {
+            hv_par(seeds.map { m -> { runCatching { hv_detailOf(m.anime.url) }.getOrNull() } })
+            add(localSearch(nq, sig))
+        }
+
         if (good() == 0) {
             val near = pool().filter { m ->
                 val t = norm(m.anime.title).replace(" ", "")
@@ -452,7 +739,12 @@ class HiTV : Source() {
             .sortedWith(compareByDescending<IndexedValue<Meta>> { score(it.value) }.thenBy { it.index })
             .map { it.value }
         if (ranked.isEmpty()) {
-            throw Exception("HiTV: nothing found for \"$raw\" (also tried both languages, spacing, partial words and near spellings). HiTV's catalog may not have it; try another spelling or title.")
+            throw Exception(
+                "مفيش نتيجة لـ «$raw» على HiTV.\n" +
+                    "فهرس بحث HiTV نفسه ناقص — عناوين كاملة مش داخلة فيه أصلًا، فده مش عيب عندك.\n" +
+                    "جرّب: افتح أي موسم من عندك في الهيستوري أو المكتبة وهتلاقي باقي المواسم في قسم المواسم، " +
+                    "أو الزق لينك العنوان من HiTV (أو رقمه) هنا وهيظهر على طول.",
+            )
         }
         return ranked
     }
@@ -579,6 +871,24 @@ class HiTV : Source() {
         }.sortedByDescending { it.episode_number }
     }
 
+    /**
+     * The other seasons of the title being opened. HiTV keeps them in each title's own related
+     * list (Riverdale S5 -> S1..S6, Virgin River S2 -> S1, S3..S6), so the app's season picker
+     * can jump between them without searching. The list is empty for a title HiTV knows no
+     * siblings for.
+     */
+    override suspend fun getSeasonList(anime: SAnime): List<SAnime> {
+        return try {
+            val d = detail(anime)
+            (d["refList"] as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::toAnime) }
+                .filter { it.url != anime.url }
+                .distinctBy { it.url }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     // =============================== Videos ===============================
 
     override suspend fun getHosterList(episode: SEpisode): List<Hoster> =
@@ -642,6 +952,7 @@ class HiTV : Source() {
 }
 
 private const val PAGE = 20
+private const val IDX_MAX = 5000
 private val LANGS = listOf("ar", "en")
 private val STOP_WORDS = setOf("the", "a", "an", "of", "and", "in", "on", "to", "for", "is", "my", "me")
 private val POOL_KEYWORDS = listOf("a", "e", "i", "o", "u", "s", "t", "n", "love", "the")
@@ -670,4 +981,5 @@ private const val PREF_PASSWORD = "password"
 private const val PREF_TOKEN = "pasted_token"
 private const val PREF_CACHED_TOKEN = "cached_token"
 private const val PREF_DEVICE = "device_id"
+private const val PREF_CLEAR_INDEX = "clear_local_index"
 private const val PUB_B64 = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC7GW1zgx9/ssgCjoZhuCvISy5Ns9T2UgAzjJqS2uTGuCVtZsN3TE5wd4OIeiVG2TVDH2Gxlzrxd5jg7P6IiUKqsliSdZxx/ceqLDawKgvO8mJ+hJJsuIxSL7Bi6T0p+xH6ibw4orGfCFUJhGryE9hqp9qTRiHOMvgC2si1VqrgaQIDAQAB"
