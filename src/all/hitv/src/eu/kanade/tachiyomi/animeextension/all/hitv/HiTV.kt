@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.animeextension.all.hitv
 
 import android.util.Base64
+import android.util.Log
 import android.widget.Toast
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
@@ -115,12 +116,15 @@ class HiTV : Source() {
         SwitchPreferenceCompat(screen.context).apply {
             key = PREF_CLEAR_INDEX
             title = "Clear the local search index"
-            summary = "The extension keeps a small index of the titles you browse, so it can find the ones HiTV's own search misses. Turn this on to erase it."
+            runCatching { idxLoad() }
+            summary = "Titles saved on this device: ${if (idxLoaded) idx.size else 0}. The extension keeps them so it can find the ones HiTV's own search misses. Turn this on to erase them."
             setDefaultValue(false)
             setOnPreferenceChangeListener { _, value ->
                 if (value == true) {
                     idxLoad()
                     idx.clear()
+                    idxFile.delete()
+                    idxBackup.delete()
                     idxSaveSoon()
                     Toast.makeText(screen.context, "Local index cleared", Toast.LENGTH_SHORT).show()
                 }
@@ -150,6 +154,7 @@ class HiTV : Source() {
     )
 
     private val idxFile by lazy { File(context.filesDir, "hitv-local-index.json") }
+    private val idxBackup by lazy { File(context.filesDir, "hitv-local-index.bak.json") }
     private val idx = ConcurrentHashMap<String, Idx>()
 
     @Volatile
@@ -163,32 +168,53 @@ class HiTV : Source() {
         synchronized(idx) {
             if (idxLoaded) return
             idxLoaded = true
-            try {
-                if (!idxFile.isFile) return
-                val arr = Json.parseToJsonElement(idxFile.readText()) as? JsonArray ?: return
-                for (el in arr) {
-                    val o = el as? JsonObject ?: continue
-                    val url = o.str("u") ?: continue
-                    val names = (o["n"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                    idx[url] = Idx(
-                        url = url,
-                        names = names.toMutableList(),
-                        root = o.str("r"),
-                        thumb = o.str("t"),
-                        type = o.str("y")?.toIntOrNull() ?: 0,
-                        year = o.str("yr")?.toIntOrNull() ?: 0,
-                        score = o.str("s")?.toDoubleOrNull() ?: 0.0,
-                        season = o.str("sn")?.toIntOrNull() ?: 0,
-                        at = o.str("d")?.toLongOrNull() ?: 0L,
-                    )
-                }
-            } catch (_: Exception) {
-                idx.clear()
+            if (idxRead(idxFile)) {
+                Log.i(TAG, "HiTV: local index loaded, ${idx.size} titles")
+                return
+            }
+            // A damaged file must never cost the whole index: fall back to the copy kept before
+            // the last write, and leave both files in place for inspection.
+            if (idxRead(idxBackup)) {
+                Log.w(TAG, "HiTV: local index was unreadable, restored ${idx.size} titles from the backup")
+            } else if (idxFile.isFile) {
+                Log.w(TAG, "HiTV: local index could not be read; starting empty and leaving the file in place")
             }
         }
     }
 
+    /** Reads one index file into memory. False when the file is missing or damaged. */
+    private fun idxRead(f: File): Boolean {
+        if (!f.isFile) return false
+        return try {
+            val arr = Json.parseToJsonElement(f.readText()) as? JsonArray ?: return false
+            for (el in arr) {
+                val o = el as? JsonObject ?: continue
+                val url = o.str("u") ?: continue
+                val names = (o["n"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                if (names.isEmpty()) continue
+                idx[url] = Idx(
+                    url = url,
+                    names = names.toMutableList(),
+                    root = o.str("r"),
+                    thumb = o.str("t"),
+                    type = o.str("y")?.toIntOrNull() ?: 0,
+                    year = o.str("yr")?.toIntOrNull() ?: 0,
+                    score = o.str("s")?.toDoubleOrNull() ?: 0.0,
+                    season = o.str("sn")?.toIntOrNull() ?: 0,
+                    at = o.str("d")?.toLongOrNull() ?: 0L,
+                )
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "HiTV: ${f.name} is unreadable (${e.javaClass.simpleName}); ignoring it")
+            idx.clear()
+            false
+        }
+    }
+
     private fun idxWrite() {
+        // One temp file per write, so two source instances can never write into the same file.
+        val tmp = File(idxFile.parentFile, "${idxFile.name}.${System.nanoTime()}.tmp")
         try {
             val keep = idx.values.sortedByDescending { it.at }.take(IDX_MAX)
             if (keep.size < idx.size) {
@@ -212,14 +238,22 @@ class HiTV : Source() {
                     )
                 }
             }
-            val tmp = File(idxFile.parentFile, idxFile.name + ".tmp")
             tmp.writeText(arr.toString())
+            // Keep the copy of the last good file, so a damaged write never costs the whole index.
+            if (idxFile.isFile) {
+                try {
+                    idxFile.copyTo(idxBackup, overwrite = true)
+                } catch (_: Exception) {
+                }
+            }
             if (!tmp.renameTo(idxFile)) {
                 idxFile.delete()
-                tmp.renameTo(idxFile)
+                if (!tmp.renameTo(idxFile)) throw IllegalStateException("rename failed")
             }
-        } catch (_: Exception) {
-            // a failed save only costs index entries; nothing else depends on it
+        } catch (e: Exception) {
+            Log.w(TAG, "HiTV: could not save the local index (${e.javaClass.simpleName})")
+        } finally {
+            if (tmp.exists()) tmp.delete()
         }
     }
 
@@ -228,7 +262,7 @@ class HiTV : Source() {
         if (idxSaveQueued.compareAndSet(false, true)) {
             idxSaver.execute {
                 try {
-                    Thread.sleep(4000)
+                    Thread.sleep(500)
                 } catch (_: InterruptedException) {
                 }
                 idxSaveQueued.set(false)
@@ -317,6 +351,7 @@ class HiTV : Source() {
                 out += idxMeta(e)
             }
         }
+        if (out.isNotEmpty()) Log.d(TAG, "HiTV: local index gave ${out.size} of ${idx.size} saved titles for \"$nq\"")
         return out
     }
 
@@ -953,6 +988,7 @@ class HiTV : Source() {
 
 private const val PAGE = 20
 private const val IDX_MAX = 5000
+private const val TAG = "HiTV"
 private val LANGS = listOf("ar", "en")
 private val STOP_WORDS = setOf("the", "a", "an", "of", "and", "in", "on", "to", "for", "is", "my", "me")
 private val POOL_KEYWORDS = listOf("a", "e", "i", "o", "u", "s", "t", "n", "love", "the")
