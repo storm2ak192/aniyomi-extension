@@ -2,24 +2,24 @@ package eu.kanade.tachiyomi.animeextension.ar.akwam
 
 import android.widget.Toast
 import androidx.preference.EditTextPreference
-import eu.kanade.tachiyomi.animesource.model.HttpServer
-import extensions.utils.QualityUtils
-import java.util.Locale
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.HttpServer
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
+import extensions.utils.QualityUtils
 import extensions.utils.Source
-import extensions.utils.get
 import kotlinx.coroutines.CancellationException
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.util.Locale
 import java.net.URLEncoder
 
 class Akwam : Source() {
@@ -42,7 +42,6 @@ class Akwam : Source() {
                 ok
             }
         }.also(screen::addPreference)
-
     }
 
     private fun tr(screen: PreferenceScreen, ar: String, en: String): String {
@@ -50,8 +49,6 @@ class Akwam : Source() {
             .getOrDefault(Locale.getDefault().language)
         return if (lang == "ar") ar else en
     }
-
-
 
     /** The app starts this local server before handing a link to an external player; without one it reports a start failure. */
     override fun createHttpServer(): HttpServer? = HttpServer()
@@ -73,12 +70,46 @@ class Akwam : Source() {
     // =============================== Network ==============================
 
     private suspend fun getDoc(url: String): Document? = try {
-        val response = client.get(url.toHttpUrl(), Headers.headersOf("User-Agent", userAgent))
+        val response = client.get(
+            url.toHttpUrl(),
+            Headers.headersOf(
+                "User-Agent",
+                userAgent,
+                "Accept-Language",
+                "ar,en;q=0.8",
+                "Referer",
+                baseUrl + "/",
+            ),
+        )
         Jsoup.parse(response.body.string(), response.request.url.toString())
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {
         null
+    }
+
+    /**
+     * A canonical, percent-encoded http(s) URL, or null when [raw] is not one.
+     *
+     * Akwam puts Arabic text straight into its links (`/episode/40211/riverdale-الموسم-السادس/الحلقة-1`),
+     * and those characters cannot go into a request line or an OkHttp header as they are: the header
+     * builder throws and the whole video list comes back empty. Everything is encoded here once.
+     */
+    private fun ascii(raw: String): String? {
+        val value = raw.trim()
+        if (value.isEmpty()) return null
+        val absolute = if (value.startsWith("http://") || value.startsWith("https://")) {
+            value
+        } else {
+            "$baseUrl/${value.trimStart('/')}"
+        }
+        return absolute.toHttpUrlOrNull()?.toString()
+    }
+
+    /** The CDN sends the file over plain HTTP as well; its TLS chain is incomplete, so HTTPS fails on Android. */
+    private fun playable(url: String): String? {
+        val parsed = url.toHttpUrlOrNull() ?: return null
+        return parsed.newBuilder().scheme("http").build().toString()
     }
 
     // =============================== Cards ================================
@@ -135,7 +166,8 @@ class Akwam : Source() {
     // ============================== Details ===============================
 
     override suspend fun getAnimeDetails(anime: SAnime): SAnime {
-        val doc = getDoc(QualityUtils.rebase(anime.url, baseUrl)) ?: throw Exception("Akwam: page not found")
+        val url = ascii(QualityUtils.rebase(anime.url, baseUrl)) ?: anime.url
+        val doc = getDoc(url) ?: throw Exception("Akwam: تعذر فتح صفحة العمل")
 
         return anime.apply {
             title = doc.selectFirst("h1.entry-title")?.text()?.trim() ?: title
@@ -154,14 +186,15 @@ class Akwam : Source() {
     // ============================== Episodes ==============================
 
     override suspend fun getEpisodeList(anime: SAnime): List<SEpisode> {
-        val doc = getDoc(QualityUtils.rebase(anime.url, baseUrl)) ?: return emptyList()
+        val pageUrl = ascii(QualityUtils.rebase(anime.url, baseUrl)) ?: anime.url
+        val doc = getDoc(pageUrl) ?: return emptyList()
 
         // Movie: single pseudo-episode
         val directEpisodes = doc.select("div#series-episodes div[class*='col-']")
         if (directEpisodes.isEmpty() && doc.selectFirst("a.link-show") != null) {
             return listOf(
                 SEpisode.create().apply {
-                    url = QualityUtils.rebase(anime.url, baseUrl)
+                    url = pageUrl
                     name = "فيلم"
                     episode_number = 1f
                 },
@@ -195,48 +228,91 @@ class Akwam : Source() {
 
     // =============================== Videos ===============================
 
-    override suspend fun getHosterList(episode: SEpisode): List<Hoster> = listOf(Hoster(hosterUrl = QualityUtils.rebase(episode.url, baseUrl), hosterName = "Akwam"))
+    override suspend fun getHosterList(episode: SEpisode): List<Hoster> {
+        val url = ascii(QualityUtils.rebase(episode.url, baseUrl)) ?: return emptyList()
+        return listOf(Hoster(hosterUrl = url, hosterName = "Akwam"))
+    }
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
-        val episodeUrl = hoster.hosterUrl
+        val episodeUrl = ascii(QualityUtils.rebase(hoster.hosterUrl, baseUrl))
+            ?: throw Exception("Akwam: رابط الحلقة غير صالح")
 
-        // Step 1: episode page -> find watch link
-        val step1 = getDoc(episodeUrl) ?: return emptyList()
-        val watchHref = step1.selectFirst("a.link-show")?.attr("abs:href")
-            ?: step1.selectFirst("a.link-show")?.attr("href")
-            ?: return emptyList()
+        // Step 1: episode page -> a watch link for every server it offers
+        val episodeDoc = getDoc(episodeUrl) ?: throw Exception("Akwam: تعذر فتح صفحة الحلقة")
 
-        val watchUrl = if (watchHref.startsWith("http")) watchHref else "$baseUrl/$watchHref"
-
-        // Step 2: watch page -> source[src] elements
-        val step2 = getDoc(watchUrl) ?: return emptyList()
-        val sources = step2.select("source[src]")
-        if (sources.isEmpty()) return emptyList()
-
-        val seen = mutableSetOf<String>()
-        val videos = mutableListOf<Video>()
-        for (src in sources) {
-            val url = src.attr("abs:src").ifBlank { src.attr("src") }.trim()
-                .replace(" ", "%20")
-                .replace("https://", "http://")
-            if (url.isBlank() || !seen.add(url)) continue
-
-            val qualityAttr = src.attr("size").ifBlank { src.attr("label") }.ifBlank { "direct" }
-            videos += Video(
-                videoUrl = url,
-                videoTitle = "Akwam $qualityAttr",
-                resolution = qualityAttr.filter { it.isDigit() }.takeIf { it.isNotBlank() }?.toIntOrNull(),
-                headers = Headers.headersOf(
-                    "User-Agent",
-                    userAgent,
-                    "Referer",
-                    episodeUrl,
-                ),
-            )
+        val watchUrls = LinkedHashSet<String>()
+        for (a in episodeDoc.select("a.link-show[href], a[href*='/watch/']")) {
+            ascii(a.attr("abs:href").ifBlank { a.attr("href") })?.let(watchUrls::add)
         }
-        return videos
+        if (watchUrls.isEmpty() && episodeUrl.contains("/watch/")) watchUrls += episodeUrl
+        if (watchUrls.isEmpty()) throw Exception("Akwam: مفيش زرار مشاهدة في صفحة الحلقة")
+
+        // Step 2: every watch page -> its direct media links
+        val videos = mutableListOf<Video>()
+        val seen = mutableSetOf<String>()
+        var servers = 0
+        for (watchUrl in watchUrls) {
+            val doc = getDoc(watchUrl) ?: continue
+            val found = doc.mediaLinks()
+            if (found.isEmpty()) continue
+            servers++
+
+            for ((rawUrl, label) in found) {
+                val url = playable(rawUrl) ?: continue
+                if (!seen.add(url)) continue
+                videos += Video(
+                    videoUrl = url,
+                    videoTitle = if (watchUrls.size > 1) "Akwam $servers · $label" else "Akwam $label",
+                    resolution = QualityUtils.heightOf(label),
+                    headers = Headers.headersOf(
+                        "User-Agent",
+                        userAgent,
+                        "Referer",
+                        watchUrl,
+                    ),
+                )
+            }
+        }
+
+        if (videos.isEmpty()) {
+            throw Exception("Akwam: صفحة المشاهدة مفيهاش لينكات فيديو — الموقع ممكن بيطلب تسجيل دخول أو غيّر شكله")
+        }
+
+        return videos.sortedByDescending { it.resolution ?: 0 }
+    }
+
+    /** Direct playable links in a watch page: `<source src>`, `<video src>` and any bare .mp4 URL. */
+    private fun Document.mediaLinks(): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        val seen = mutableSetOf<String>()
+
+        fun add(raw: String, label: String?) {
+            val url = raw.trim().substringBefore('#')
+            if (!url.startsWith("http")) return
+            if (!seen.add(url)) return
+            val given = label?.trim().orEmpty()
+            val named = when {
+                given.isEmpty() -> QualityUtils.heightOf(url)?.let { "${it}p" } ?: "direct"
+                given.all { it.isDigit() } -> "${given}p"
+                else -> given
+            }
+            out += url to named
+        }
+
+        for (src in select("source[src]")) {
+            add(src.attr("abs:src").ifBlank { src.attr("src") }, src.attr("size").ifBlank { src.attr("label") })
+        }
+        for (video in select("video[src]")) {
+            add(video.attr("abs:src").ifBlank { video.attr("src") }, video.attr("size").ifBlank { video.attr("label") })
+        }
+        for (match in MP4_URL.findAll(html())) {
+            add(match.value, null)
+        }
+        return out
     }
 }
+
+private val MP4_URL = Regex("""https?://[^\s"'<>\\]+\.mp4[^\s"'<>\\]*""")
 
 private const val DEFAULT_DOMAIN = "https://akwam.ss"
 private const val PREF_DOMAIN = "domain"
