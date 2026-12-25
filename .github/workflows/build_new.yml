@@ -12,6 +12,7 @@ on:
   push:
     paths:
       - 'src/all/netmirror/**'
+      - 'src/ar/movizland/**'
       - 'src/ar/egybest/**'
       - 'src/ar/arabseed/**'
       - 'src/ar/cima4u/**'
