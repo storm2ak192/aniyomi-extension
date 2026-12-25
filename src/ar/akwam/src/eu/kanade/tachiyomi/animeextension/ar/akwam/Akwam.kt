@@ -247,10 +247,10 @@ class Akwam : Source() {
         val entries = LinkedHashMap<String, Triple<String, String, String>>()
         for (link in doc.select("a.link-show[href]")) {
             val watch = ascii(link.attr("abs:href").ifBlank { link.attr("href") }) ?: continue
-            val server = link.closest("div[data-server]")?.attr("data-server").orEmpty()
-                .ifBlank { watch }
-            val quality = qualityOf[link.closest("div.tab-content")?.id().orEmpty()].orEmpty()
-                .ifBlank { "quality" }
+            val block: Element? = link.closest("div[data-server]")
+            val tab: Element? = link.closest("div.tab-content")
+            val server: String = block?.attr("data-server").orEmpty().ifBlank { watch }
+            val quality: String = qualityOf[tab?.id().orEmpty()].orEmpty().ifBlank { "quality" }
             entries.getOrPut("$server|$quality") { Triple(server, quality, watch) }
         }
         if (entries.isEmpty()) return listOf(Hoster(hosterUrl = episodeUrl, hosterName = "Akwam"))
@@ -274,8 +274,11 @@ class Akwam : Source() {
 
         // A hoster built before the site showed its watch links points at the episode page itself.
         if (found.isEmpty()) {
-            val next = doc.selectFirst("a.link-show[href]")?.let {
-                ascii(it.attr("abs:href").ifBlank { it.attr("href") })
+            val firstLink: Element? = doc.selectFirst("a.link-show[href]")
+            val next: String? = if (firstLink == null) {
+                null
+            } else {
+                ascii(firstLink.attr("abs:href").ifBlank { firstLink.attr("href") })
             }
             if (next != null) {
                 val watchDoc = getDoc(next)
