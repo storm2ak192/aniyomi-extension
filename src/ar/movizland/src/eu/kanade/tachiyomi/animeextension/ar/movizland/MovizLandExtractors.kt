@@ -126,7 +126,8 @@ internal object MovizLandExtractors {
 
             host.contains("voe.") -> voe(client, url, referer, label)
 
-            host.contains("megamax") || host.contains("share4max") ->
+            host.contains("megamax") || host.contains("share4max") ||
+                host.contains("megatuktuk") || host.contains("tuktukhd") ->
                 share4max(client, url, referer, label, depth)
 
             host.contains("vidspeed") -> packer(client, url, referer, label)
@@ -140,6 +141,7 @@ internal object MovizLandExtractors {
                 jsonQualities(client, url, referer, label)
 
             host.contains("lulustream") || host.contains("luluvdo") ||
+                host.contains("streamruby") || host.contains("firefreestream") ||
                 host.contains("1vid") || host.contains("hgplaycdn") ||
                 host.contains("vidmoly") || host.contains("ok.ru") ||
                 host.contains("bysesukior") || host.contains("byseraguci") ->
