@@ -297,6 +297,24 @@ class MovieBox : Source() {
         if (streams.isEmpty()) {
             throw Exception("MovieBox: no stream for this episode (it may be region-limited or not available on the web). Try another Region hint in the extension settings.")
         }
+        // MovieBox stopped serving video on the web (checked Dec 25, 2026): /subject/play answers
+        // every title, season and episode with one and the same ~23-second promo clip
+        // ("This version will be discontinued soon / Update now") instead of the real file.
+        // Play it and the user sees a few seconds of ad and a dead player, so stop here with a
+        // message that says what actually happened.
+        val promoOnly = streams.all {
+            val d = it["duration"]?.jsonPrimitive?.intOrNull ?: 0
+            d in 1..120
+        }
+        if (promoOnly) {
+            throw Exception(
+                "MovieBox أوقفت التشغيل على الويب: بدل الحلقة السيرفر بيرجع فيديو تعريفي ٢٣ ثانية " +
+                    "(نفس الفيديو لكل الأفلام والمسلسلات). ده من عند MovieBox نفسها مش عطل في الإضافة. " +
+                    "استخدم تطبيق MovieBox الرسمي، أو مصدر تاني زي أكوام.\n" +
+                    "MovieBox no longer plays video on the web: every title now returns the same " +
+                    "23-second promo clip instead of the episode. Use the official MovieBox app or another source.",
+            )
+        }
         val pref = preferences.getString(PREF_SUB, "ar") ?: "ar"
         val subs = try {
             val first = streams.first()
