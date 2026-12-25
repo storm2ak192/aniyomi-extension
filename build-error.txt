@@ -20,76 +20,76 @@ Type-safe project accessors is an incubating feature.
 > Task :build-logic:compileJava NO-SOURCE
 > Task :build-logic:classes
 > Task :build-logic:jar
-> Task :src:ar:mycima:generateSourceInfo
-> Task :src:ar:mycima:spotlessGradle
+> Task :src:ar:akwam:generateSourceInfo
 > Task :core:spotlessGradle
 > Task :core:spotlessGradleCheck
-> Task :src:ar:mycima:spotlessGradleCheck
+> Task :src:ar:akwam:spotlessGradle
+> Task :src:ar:akwam:spotlessGradleCheck
 > Task :core:spotlessJava
 > Task :core:spotlessJavaCheck
-> Task :src:ar:mycima:spotlessJava
-> Task :src:ar:mycima:spotlessJavaCheck
+> Task :src:ar:akwam:spotlessJava
+> Task :src:ar:akwam:spotlessJavaCheck
 > Task :core:spotlessXml
 > Task :core:spotlessXmlCheck
 > Task :core:spotlessCheck
 > Task :core:preBuild
 > Task :core:preReleaseBuild
-> Task :src:ar:mycima:spotlessXml
-> Task :src:ar:mycima:spotlessXmlCheck
-> Task :src:ar:mycima:spotlessCheck
-> Task :src:ar:mycima:preBuild
-> Task :src:ar:mycima:preReleaseBuild
+> Task :src:ar:akwam:spotlessXml
+> Task :src:ar:akwam:spotlessXmlCheck
+> Task :src:ar:akwam:spotlessCheck
+> Task :src:ar:akwam:preBuild
+> Task :src:ar:akwam:preReleaseBuild
 > Task :core:mergeReleaseJniLibFolders
-> Task :src:ar:mycima:mergeReleaseJniLibFolders
+> Task :src:ar:akwam:mergeReleaseJniLibFolders
 > Task :core:mergeReleaseNativeLibs NO-SOURCE
 > Task :core:copyReleaseJniLibsProjectOnly
 > Task :core:generateReleaseResources
 > Task :core:packageReleaseResources
 > Task :core:processReleaseNavigationResources
-> Task :src:ar:mycima:checkReleaseDuplicateClasses
-> Task :src:ar:mycima:mergeReleaseNativeLibs NO-SOURCE
-> Task :src:ar:mycima:stripReleaseDebugSymbols NO-SOURCE
-> Task :src:ar:mycima:extractReleaseNativeSymbolTables NO-SOURCE
-> Task :src:ar:mycima:mergeReleaseNativeDebugMetadata NO-SOURCE
-> Task :src:ar:mycima:generateReleaseBuildConfig
-> Task :src:ar:mycima:generateReleaseResources
-> Task :src:ar:mycima:packageReleaseResources
-> Task :src:ar:mycima:processReleaseNavigationResources
-> Task :src:ar:mycima:javaPreCompileRelease
+> Task :src:ar:akwam:mergeReleaseNativeLibs NO-SOURCE
+> Task :src:ar:akwam:checkReleaseDuplicateClasses
+> Task :src:ar:akwam:stripReleaseDebugSymbols NO-SOURCE
+> Task :src:ar:akwam:extractReleaseNativeSymbolTables NO-SOURCE
+> Task :src:ar:akwam:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :src:ar:akwam:generateReleaseBuildConfig
+> Task :src:ar:akwam:generateReleaseResources
+> Task :src:ar:akwam:packageReleaseResources
+> Task :src:ar:akwam:processReleaseNavigationResources
+> Task :src:ar:akwam:javaPreCompileRelease
 > Task :core:javaPreCompileRelease
 > Task :core:prepareReleaseArtProfile
-> Task :src:ar:mycima:mapReleaseSourceSetPaths
+> Task :src:ar:akwam:mapReleaseSourceSetPaths
 > Task :core:mapReleaseSourceSetPaths
-> Task :src:ar:mycima:mergeReleaseArtProfile
+> Task :src:ar:akwam:mergeReleaseArtProfile
 > Task :core:parseReleaseLocalResources
-> Task :src:ar:mycima:parseReleaseLocalResources
-> Task :src:ar:mycima:compileReleaseNavigationResources
+> Task :src:ar:akwam:parseReleaseLocalResources
+> Task :src:ar:akwam:compileReleaseNavigationResources
 > Task :core:writeReleaseAarMetadata
 > Task :core:generateReleaseRFile
-> Task :src:ar:mycima:generateReleaseRFile
-> Task :src:ar:mycima:checkReleaseAarMetadata
+> Task :src:ar:akwam:generateReleaseRFile
+> Task :src:ar:akwam:checkReleaseAarMetadata
 > Task :core:compileReleaseLibraryResources
-> Task :src:ar:mycima:createReleaseCompatibleScreenManifests
-> Task :src:ar:mycima:extractDeepLinksRelease
-> Task :src:ar:mycima:generateExtensionManifest
-> Task :src:ar:mycima:mergeReleaseResources
-> Task :src:ar:mycima:extractProguardFiles
-> Task :src:ar:mycima:mergeReleaseStartupProfile
-> Task :src:ar:mycima:generateReleaseAssets UP-TO-DATE
-> Task :src:ar:mycima:validateSigningRelease
-> Task :src:ar:mycima:writeReleaseAppMetadata
-> Task :src:ar:mycima:writeReleaseSigningConfigVersions
+> Task :src:ar:akwam:createReleaseCompatibleScreenManifests
+> Task :src:ar:akwam:extractDeepLinksRelease
+> Task :src:ar:akwam:generateExtensionManifest
+> Task :src:ar:akwam:extractProguardFiles
+> Task :src:ar:akwam:mergeReleaseStartupProfile
+> Task :src:ar:akwam:generateReleaseAssets UP-TO-DATE
+> Task :src:ar:akwam:validateSigningRelease
+> Task :src:ar:akwam:writeReleaseAppMetadata
+> Task :src:ar:akwam:mergeReleaseResources
+> Task :src:ar:akwam:writeReleaseSigningConfigVersions
 > Task :core:extractDeepLinksRelease
 > Task :core:generateReleaseAssets UP-TO-DATE
 > Task :core:mergeReleaseAssets
-> Task :src:ar:mycima:mergeReleaseAssets
-> Task :src:ar:mycima:compressReleaseAssets
+> Task :src:ar:akwam:mergeReleaseAssets
+> Task :src:ar:akwam:compressReleaseAssets
 > Task :core:processReleaseManifest
-> Task :src:ar:mycima:processReleaseMainManifest
-> Task :src:ar:mycima:processReleaseManifest
-> Task :src:ar:mycima:processReleaseManifestForPackage
-> Task :src:ar:mycima:processReleaseResources
-> Task :src:ar:mycima:optimizeReleaseResources
+> Task :src:ar:akwam:processReleaseMainManifest
+> Task :src:ar:akwam:processReleaseManifest
+> Task :src:ar:akwam:processReleaseManifestForPackage
+> Task :src:ar:akwam:processReleaseResources
+> Task :src:ar:akwam:optimizeReleaseResources
 > Task :core:compileReleaseKotlin
 > Task :core:compileReleaseJavaWithJavac NO-SOURCE
 > Task :core:mergeReleaseGeneratedProguardFiles
@@ -98,18 +98,16 @@ Type-safe project accessors is an incubating feature.
 > Task :core:bundleLibRuntimeToJarRelease
 > Task :core:bundleLibCompileToJarRelease
 
-> Task :src:ar:mycima:compileReleaseKotlin
-e: file:///home/runner/work/aniyomi-extension/aniyomi-extension/src/ar/mycima/src/eu/kanade/tachiyomi/animeextension/ar/mycima/MyCima.kt:100:5 'headers' in 'AnimeHttpSource' is final and cannot be overridden.
-
-> Task :src:ar:mycima:compileReleaseKotlin FAILED
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build-1797975763142.json
+> Task :src:ar:akwam:compileReleaseKotlin FAILED
+e: file:///home/runner/work/aniyomi-extension/aniyomi-extension/src/ar/akwam/src/eu/kanade/tachiyomi/animeextension/ar/akwam/Akwam.kt:277:66 Type annotation class 'org.jspecify.annotations.Nullable' of the inferred type is inaccessible. Check the module classpath for missing or conflicting dependencies.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build-1798199164946.json
 
 [Incubating] Problems report is available at: file:///home/runner/work/aniyomi-extension/aniyomi-extension/build/reports/problems/problems-report.html
 
 FAILURE: Build failed with an exception.
 
 * What went wrong:
-Execution failed for task ':src:ar:mycima:compileReleaseKotlin' (registered by plugin 'com.android.internal.application').
+Execution failed for task ':src:ar:akwam:compileReleaseKotlin' (registered by plugin 'com.android.internal.application').
 > A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
    > Compilation error. See log for more details
 
@@ -119,7 +117,7 @@ Execution failed for task ':src:ar:mycima:compileReleaseKotlin' (registered by p
 > Get more help at https://help.gradle.org.
 
 * Exception is:
-org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':src:ar:mycima:compileReleaseKotlin' (registered by plugin 'com.android.internal.application').
+org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':src:ar:akwam:compileReleaseKotlin' (registered by plugin 'com.android.internal.application').
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.lambda$executeIfValid$1(ExecuteActionsTaskExecuter.java:135)
 	at org.gradle.internal.Try$Failure.ifSuccessfulOrElse(Try.java:288)
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:133)
@@ -151,6 +149,37 @@ org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':src:ar:
 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:328)
 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.execute(DefaultPlanExecutor.java:459)
 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.run(DefaultPlanExecutor.java:376)
+	at org.gradle.execution.plan.DefaultPlanExecutor.process(DefaultPlanExecutor.java:111)
+	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph.executeWithServices(DefaultTaskExecutionGraph.java:146)
+	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph.execute(DefaultTaskExecutionGraph.java:131)
+	at org.gradle.execution.SelectedTaskExecutionAction.execute(SelectedTaskExecutionAction.java:35)
+	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor$ExecuteTasks.call(BuildOperationFiringBuildWorkerExecutor.java:54)
+	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor$ExecuteTasks.call(BuildOperationFiringBuildWorkerExecutor.java:43)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:210)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:205)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:67)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:60)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:167)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:60)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:54)
+	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor.execute(BuildOperationFiringBuildWorkerExecutor.java:40)
+	at org.gradle.internal.build.DefaultBuildLifecycleController.lambda$executeTasks$0(DefaultBuildLifecycleController.java:323)
+	at org.gradle.internal.model.StateTransitionController.doTransition(StateTransitionController.java:324)
+	at org.gradle.internal.model.StateTransitionController.lambda$tryTransition$0(StateTransitionController.java:235)
+	at org.gradle.internal.work.DefaultSynchronizer.withLock(DefaultSynchronizer.java:45)
+	at org.gradle.internal.model.StateTransitionController.tryTransition(StateTransitionController.java:235)
+	at org.gradle.internal.build.DefaultBuildLifecycleController.executeTasks(DefaultBuildLifecycleController.java:314)
+	at org.gradle.internal.build.DefaultBuildWorkGraphController$DefaultBuildWorkGraph.runWork(DefaultBuildWorkGraphController.java:220)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.lambda$runAndReleaseLocks$0(DefaultWorkerLeaseService.java:302)
+	at org.gradle.internal.work.ResourceLockStatistics$1.measure(ResourceLockStatistics.java:43)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.runAndReleaseLocks(DefaultWorkerLeaseService.java:300)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.withLocksAcquired(DefaultWorkerLeaseService.java:296)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.withLocks(DefaultWorkerLeaseService.java:288)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:131)
+	at org.gradle.composite.internal.DefaultBuildController.doRun(DefaultBuildController.java:182)
+	at org.gradle.composite.internal.DefaultBuildController$BuildOpRunnable.lambda$run$0(DefaultBuildController.java:199)
+	at org.gradle.internal.operations.CurrentBuildOperationRef.with(CurrentBuildOperationRef.java:84)
+	at org.gradle.composite.internal.DefaultBuildController$BuildOpRunnable.run(DefaultBuildController.java:199)
 	at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:65)
 	at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:47)
 Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionException: A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
@@ -271,7 +300,7 @@ Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionExcept
 	at org.gradle.internal.execution.steps.IdentifyStep.execute(IdentifyStep.java:38)
 	at org.gradle.internal.execution.impl.DefaultExecutionEngine$1.execute(DefaultExecutionEngine.java:68)
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:132)
-	... 30 more
+	... 61 more
 Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilation error. See log for more details
 	at org.jetbrains.kotlin.gradle.tasks.TasksUtilsKt.throwExceptionIfCompilationFailed(tasksUtils.kt:21)
 	at org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork.execute(BuildToolsApiCompilationWork.kt:320)
@@ -308,5 +337,5 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 1m 40s
+BUILD FAILED in 1m 37s
 68 actionable tasks: 68 executed
