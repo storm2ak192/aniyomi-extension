@@ -229,54 +229,94 @@ class Akwam : Source() {
 
     // =============================== Videos ===============================
 
+    /**
+     * Akwam groups its watch links by quality tab (720p, 480p, ...) and gives one link per server inside
+     * each tab. The app's server picker works from this list, so every server/quality pair is its own
+     * hoster; a single hoster would show up as one "server" no matter how many qualities the page has.
+     */
     override suspend fun getHosterList(episode: SEpisode): List<Hoster> {
-        val url = ascii(QualityUtils.rebase(episode.url, baseUrl)) ?: return emptyList()
-        return listOf(Hoster(hosterUrl = url, hosterName = "Akwam"))
+        val episodeUrl = ascii(QualityUtils.rebase(episode.url, baseUrl)) ?: return emptyList()
+        val doc = getDoc(episodeUrl)
+            ?: return listOf(Hoster(hosterUrl = episodeUrl, hosterName = "Akwam"))
+
+        val qualityOf = HashMap<String, String>()
+        for (tab in doc.select("ul.header-tabs a[href^='#tab-']")) {
+            qualityOf[tab.attr("href").removePrefix("#")] = tab.text().trim()
+        }
+
+        val entries = LinkedHashMap<String, Triple<String, String, String>>()
+        for (link in doc.select("a.link-show[href]")) {
+            val watch = ascii(link.attr("abs:href").ifBlank { link.attr("href") }) ?: continue
+            val server = link.closest("div[data-server]")?.attr("data-server").orEmpty()
+                .ifBlank { watch }
+            val quality = qualityOf[link.closest("div.tab-content")?.id().orEmpty()].orEmpty()
+                .ifBlank { "quality" }
+            entries.getOrPut("$server|$quality") { Triple(server, quality, watch) }
+        }
+        if (entries.isEmpty()) return listOf(Hoster(hosterUrl = episodeUrl, hosterName = "Akwam"))
+
+        val servers = entries.values.map { it.first }.distinct()
+        return entries.values.map { (server, quality, watch) ->
+            val number = servers.indexOf(server) + 1
+            val label = if (servers.size > 1) "Akwam $number · $quality" else "Akwam · $quality"
+            Hoster(hosterUrl = "$watch#q=$quality", hosterName = label)
+        }
     }
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
-        val episodeUrl = ascii(QualityUtils.rebase(hoster.hosterUrl, baseUrl))
-            ?: throw Exception("Akwam: رابط الحلقة غير صالح")
+        val raw = QualityUtils.rebase(hoster.hosterUrl, baseUrl)
+        val wanted = raw.substringAfter("#q=", "").takeIf { "#q=" in raw }
+        val url = ascii(raw.substringBefore('#')) ?: throw Exception("Akwam: رابط الحلقة غير صالح")
 
-        // Step 1: episode page -> a watch link for every server it offers
-        val episodeDoc = getDoc(episodeUrl) ?: throw Exception("Akwam: تعذر فتح صفحة الحلقة")
+        var referer = url
+        var doc = getDoc(url) ?: throw Exception("Akwam: تعذر فتح صفحة المشاهدة")
+        var found = doc.mediaLinks()
 
-        val watchUrls = LinkedHashSet<String>()
-        for (a in episodeDoc.select("a.link-show[href], a[href*='/watch/']")) {
-            ascii(a.attr("abs:href").ifBlank { a.attr("href") })?.let(watchUrls::add)
-        }
-        if (watchUrls.isEmpty() && episodeUrl.contains("/watch/")) watchUrls += episodeUrl
-        if (watchUrls.isEmpty()) throw Exception("Akwam: مفيش زرار مشاهدة في صفحة الحلقة")
-
-        // Step 2: every watch page -> its direct media links
-        val videos = mutableListOf<Video>()
-        val seen = mutableSetOf<String>()
-        var servers = 0
-        for (watchUrl in watchUrls) {
-            val doc = getDoc(watchUrl) ?: continue
-            val found = doc.mediaLinks()
-            if (found.isEmpty()) continue
-            servers++
-
-            for ((rawUrl, label) in found) {
-                val url = playable(rawUrl) ?: continue
-                if (!seen.add(url)) continue
-                videos += Video(
-                    videoUrl = url,
-                    videoTitle = if (watchUrls.size > 1) "Akwam $servers · $label" else "Akwam $label",
-                    resolution = QualityUtils.heightOf(label),
-                    headers = Headers.headersOf(
-                        "User-Agent",
-                        userAgent,
-                        "Referer",
-                        watchUrl,
-                    ),
-                )
+        // A hoster built before the site showed its watch links points at the episode page itself.
+        if (found.isEmpty()) {
+            val next = doc.selectFirst("a.link-show[href]")?.let {
+                ascii(it.attr("abs:href").ifBlank { it.attr("href") })
+            }
+            if (next != null) {
+                val watchDoc = getDoc(next)
+                if (watchDoc != null) {
+                    referer = next
+                    doc = watchDoc
+                    found = watchDoc.mediaLinks()
+                }
             }
         }
 
-        if (videos.isEmpty()) {
+        if (found.isEmpty()) {
             throw Exception("Akwam: صفحة المشاهدة مفيهاش لينكات فيديو — الموقع ممكن بيطلب تسجيل دخول أو غيّر شكله")
+        }
+
+        if (wanted != null) {
+            val height = QualityUtils.heightOf(wanted)
+            val exact = found.filter { QualityUtils.heightOf(it.second) == height }
+            if (exact.isNotEmpty()) found = exact
+        }
+
+        val videos = mutableListOf<Video>()
+        val seen = mutableSetOf<String>()
+        for ((rawUrl, label) in found) {
+            val playUrl = playable(rawUrl) ?: continue
+            if (!seen.add(playUrl)) continue
+            videos += Video(
+                videoUrl = playUrl,
+                videoTitle = "Akwam $label",
+                resolution = QualityUtils.heightOf(label),
+                headers = Headers.headersOf(
+                    "User-Agent",
+                    userAgent,
+                    "Referer",
+                    referer,
+                ),
+            )
+        }
+
+        if (videos.isEmpty()) {
+            throw Exception("Akwam: صفحة المشاهدة مفيهاش لينكات فيديو")
         }
 
         return videos.sortedByDescending { it.resolution ?: 0 }
