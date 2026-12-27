@@ -339,25 +339,29 @@ class EgyDead : Source() {
         val qualities = EgyDeadParsing.parseStreams(streams)
         if (qualities.isEmpty()) throw Exception("EgyDead: السيرفر مرجّعش أي جودة.")
 
+        // The player waits on this list, so the whole sweep has a hard budget: whatever resolved
+        // before it runs out is returned, instead of the user staring at a spinner per mirror.
         val videos = mutableListOf<Video>()
-        var attempts = 0
-        for (quality in qualities) {
-            val label = quality.label.ifBlank { quality.height?.let { "${it}p" } ?: "جودة" }
-            val mirrors = quality.mirrors.sortedBy { mirrorRank(it.driver) }
-            var resolved = 0
-            for (mirror in mirrors) {
-                if (resolved >= MAX_MIRRORS_PER_QUALITY || attempts >= MAX_RESOLVE_ATTEMPTS) break
-                attempts++
-                val found = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
-                    runCatching { resolveMirror(mirror.link, url, "$label • ${mirror.driver}") }
-                        .getOrDefault(emptyList())
-                }.orEmpty()
-                if (found.isNotEmpty()) {
-                    videos += found
-                    resolved++
+        withTimeoutOrNull(TOTAL_RESOLVE_TIMEOUT_MS) {
+            var attempts = 0
+            for (quality in qualities) {
+                val label = quality.label.ifBlank { quality.height?.let { "${it}p" } ?: "جودة" }
+                val mirrors = quality.mirrors.sortedBy { mirrorRank(it.driver) }
+                var resolved = 0
+                for (mirror in mirrors) {
+                    if (resolved >= MAX_MIRRORS_PER_QUALITY || attempts >= MAX_RESOLVE_ATTEMPTS) break
+                    attempts++
+                    val found = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+                        runCatching { resolveMirror(mirror.link, url, "$label • ${mirror.driver}") }
+                            .getOrDefault(emptyList())
+                    }.orEmpty()
+                    if (found.isNotEmpty()) {
+                        videos += found
+                        resolved++
+                    }
                 }
+                if (attempts >= MAX_RESOLVE_ATTEMPTS) break
             }
-            if (attempts >= MAX_RESOLVE_ATTEMPTS) break
         }
         return videos
     }
@@ -430,7 +434,8 @@ class EgyDead : Source() {
             "افتح المصدر من شاشة المصادر، اضغط ⋮، اختر «فتح في WebView»، عدّي التحقق، وارجع واضغط تحديث."
 
         private const val MEGAMAX_IFRAME = "/iframe/"
-        private const val RESOLVE_TIMEOUT_MS = 15_000L
+        private const val RESOLVE_TIMEOUT_MS = 8_000L
+        private const val TOTAL_RESOLVE_TIMEOUT_MS = 25_000L
         private const val MAX_MIRRORS_PER_QUALITY = 2
         private const val MAX_RESOLVE_ATTEMPTS = 9
 
