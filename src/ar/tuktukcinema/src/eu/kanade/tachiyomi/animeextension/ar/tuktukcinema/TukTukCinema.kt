@@ -261,10 +261,11 @@ class TukTukCinema : Source() {
         return AnimesPage(parsed.animes.withSeasons(), false)
     }
 
-    // The site's search returns one entry per title, and that entry is the series page of its
-    // newest season, so a multi-season show came back as a single season. Every series page links
-    // its seasons in a switcher, so each season is added as its own result, named after the show
-    // and the season number and opening straight onto that season's episodes.
+    // The site's search returns one entry per title, and that entry is the show page, whose
+    // episode cards are one season's only: every season sits on a page of its own, slugged
+    // `<show>-s01`, `-s02`, ... , and the show page links them all in a seasons switcher. Each
+    // season is added as its own result, named after the show and the season number and opening
+    // straight onto that season's episodes.
     private suspend fun List<SAnime>.withSeasons(): List<SAnime> = coroutineScope {
         mapIndexed { index, anime ->
             async {
@@ -272,30 +273,42 @@ class TukTukCinema : Source() {
                     pathOf(anime.url).startsWith("/series/") &&
                     !isSeasonPath(anime.url)
                 if (!expand) return@async listOf(anime)
-                listOf(anime) + seasonsOf(anime)
+                val doc = runCatching { getDocStrict(abs(anime.url)) }.getOrNull()
+                    ?: return@async listOf(anime)
+                val base = anime.title
+                val seasons = doc.seasonEntries()
+                    .filter { pathOf(it.first) != pathOf(anime.url) }
+                    .map { (href, label) ->
+                        SAnime.create().apply {
+                            url = pathOf(href)
+                            title = "$base - $label"
+                            thumbnail_url = anime.thumbnail_url
+                        }
+                    }
+                    .distinctBy { it.url }
+                // A show with no season switcher stays the single entry it was.
+                if (seasons.isEmpty()) listOf(anime) else seasons
             }
         }.awaitAll().flatten().distinctBy { it.url }
     }
 
-    private suspend fun seasonsOf(anime: SAnime): List<SAnime> {
-        val doc = runCatching { getDocStrict(abs(anime.url)) }.getOrNull() ?: return emptyList()
-        return doc.seasonEntries(anime)
-    }
-
-    private fun Document.seasonEntries(anime: SAnime): List<SAnime> {
-        val base = anime.title
-        return select("a[href]").mapNotNull { a ->
-            val href = a.absUrl("href").ifBlank { a.attr("href") }
-            if (href.isBlank() || !isSeasonPath(href)) return@mapNotNull null
-            val label = SEASON_LABEL.find(a.text())?.value?.replace(Regex("\\s+"), " ")?.trim()
-                ?: return@mapNotNull null
-            if (pathOf(href) == pathOf(anime.url)) return@mapNotNull null
-            SAnime.create().apply {
-                url = pathOf(href)
-                title = "$base - $label"
-                thumbnail_url = anime.thumbnail_url
+    // Every card of the seasons switcher, with the "الموسم N" label it carries. The theme keeps
+    // the switcher in a hidden section, so it is read from the markup rather than the visible page.
+    private fun Document.seasonEntries(): List<Pair<String, String>> {
+        val cards = select("section.SeriesSeasons a[href], section.allseasonss a[href]").ifEmpty {
+            select("a[href]").filter {
+                val href = it.absUrl("href").ifBlank { it.attr("href") }
+                href.isNotBlank() && isSeasonPath(href)
             }
-        }.distinctBy { it.url }
+        }
+        return cards.mapNotNull { a ->
+            val href = a.absUrl("href").ifBlank { a.attr("href") }
+            if (href.isBlank()) return@mapNotNull null
+            val label = SEASON_LABEL.find(a.text())?.value
+                ?: SEASON_LABEL.find(a.selectFirst("img")?.attr("alt").orEmpty())?.value
+                ?: return@mapNotNull null
+            href to label.replace(Regex("\\s+"), " ").trim()
+        }.distinctBy { pathOf(it.first) }
     }
 
     // =============================== Details ==============================
@@ -313,8 +326,13 @@ class TukTukCinema : Source() {
         return links.firstOrNull { !isSeasonPath(it) } ?: links.firstOrNull()
     }
 
-    private fun isSeasonPath(url: String): Boolean =
-        url.contains("الموسم") || url.contains("%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85")
+    // A season page is slugged `-s01`, `-s02`, ... (`/series/dragons-race-to-the-edge-s02/`); the
+    // Arabic form stays as a fallback for any mirror that spells the season out in the address.
+    private fun isSeasonPath(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#')
+        return SEASON_SLUG.containsMatchIn(path) ||
+            path.contains("الموسم") || path.contains("%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85")
+    }
 
     private fun ldSeriesUrls(doc: Document): List<String> {
         var season: String? = null
@@ -709,6 +727,7 @@ class TukTukCinema : Source() {
 
         private val TAXONOMY_PATH = Regex("""/(?:category|channel|sercat|genre|tag|page)/""")
         private val SEASON_LABEL = Regex("""الموسم\s*[0-9٠-٩]+""")
+        private val SEASON_SLUG = Regex("""-s\d{1,2}/?$""", RegexOption.IGNORE_CASE)
         private const val SEARCH_SEASON_EXPAND = 8
         private val EPISODE_SUFFIX = Regex("""\s*(?:الحلقة|حلقة)\s*[0-9٠-٩]+.*$""")
         private val TRAILING_NOISE = Regex("""\s*(?:اون لاين|أون لاين|مشاهدة اون لاين)\s*$""")
