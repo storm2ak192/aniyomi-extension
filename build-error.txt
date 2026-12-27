@@ -20,76 +20,76 @@ Type-safe project accessors is an incubating feature.
 > Task :build-logic:compileJava NO-SOURCE
 > Task :build-logic:classes
 > Task :build-logic:jar
-> Task :src:ar:akwam:generateSourceInfo
+> Task :src:ar:egydead:generateSourceInfo
+> Task :src:ar:egydead:spotlessGradle
 > Task :core:spotlessGradle
+> Task :src:ar:egydead:spotlessGradleCheck
 > Task :core:spotlessGradleCheck
-> Task :src:ar:akwam:spotlessGradle
-> Task :src:ar:akwam:spotlessGradleCheck
+> Task :src:ar:egydead:spotlessJava
+> Task :src:ar:egydead:spotlessJavaCheck
 > Task :core:spotlessJava
 > Task :core:spotlessJavaCheck
-> Task :src:ar:akwam:spotlessJava
-> Task :src:ar:akwam:spotlessJavaCheck
+> Task :src:ar:egydead:spotlessXml
+> Task :src:ar:egydead:spotlessXmlCheck
+> Task :src:ar:egydead:spotlessCheck
+> Task :src:ar:egydead:preBuild
+> Task :src:ar:egydead:preReleaseBuild
 > Task :core:spotlessXml
 > Task :core:spotlessXmlCheck
 > Task :core:spotlessCheck
 > Task :core:preBuild
 > Task :core:preReleaseBuild
-> Task :src:ar:akwam:spotlessXml
-> Task :src:ar:akwam:spotlessXmlCheck
-> Task :src:ar:akwam:spotlessCheck
-> Task :src:ar:akwam:preBuild
-> Task :src:ar:akwam:preReleaseBuild
 > Task :core:mergeReleaseJniLibFolders
-> Task :src:ar:akwam:mergeReleaseJniLibFolders
+> Task :src:ar:egydead:mergeReleaseJniLibFolders
 > Task :core:mergeReleaseNativeLibs NO-SOURCE
 > Task :core:copyReleaseJniLibsProjectOnly
 > Task :core:generateReleaseResources
 > Task :core:packageReleaseResources
 > Task :core:processReleaseNavigationResources
-> Task :src:ar:akwam:mergeReleaseNativeLibs NO-SOURCE
-> Task :src:ar:akwam:checkReleaseDuplicateClasses
-> Task :src:ar:akwam:stripReleaseDebugSymbols NO-SOURCE
-> Task :src:ar:akwam:extractReleaseNativeSymbolTables NO-SOURCE
-> Task :src:ar:akwam:mergeReleaseNativeDebugMetadata NO-SOURCE
-> Task :src:ar:akwam:generateReleaseBuildConfig
-> Task :src:ar:akwam:generateReleaseResources
-> Task :src:ar:akwam:packageReleaseResources
-> Task :src:ar:akwam:processReleaseNavigationResources
-> Task :src:ar:akwam:javaPreCompileRelease
+> Task :src:ar:egydead:checkReleaseDuplicateClasses
+> Task :src:ar:egydead:mergeReleaseNativeLibs NO-SOURCE
+> Task :src:ar:egydead:stripReleaseDebugSymbols NO-SOURCE
+> Task :src:ar:egydead:extractReleaseNativeSymbolTables NO-SOURCE
+> Task :src:ar:egydead:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :src:ar:egydead:generateReleaseBuildConfig
+> Task :src:ar:egydead:generateReleaseResources
+> Task :src:ar:egydead:packageReleaseResources
+> Task :src:ar:egydead:processReleaseNavigationResources
+> Task :src:ar:egydead:javaPreCompileRelease
 > Task :core:javaPreCompileRelease
 > Task :core:prepareReleaseArtProfile
-> Task :src:ar:akwam:mapReleaseSourceSetPaths
+> Task :src:ar:egydead:mapReleaseSourceSetPaths
 > Task :core:mapReleaseSourceSetPaths
-> Task :src:ar:akwam:mergeReleaseArtProfile
+> Task :src:ar:egydead:mergeReleaseArtProfile
+> Task :src:ar:egydead:parseReleaseLocalResources
 > Task :core:parseReleaseLocalResources
-> Task :src:ar:akwam:parseReleaseLocalResources
-> Task :src:ar:akwam:compileReleaseNavigationResources
+> Task :src:ar:egydead:compileReleaseNavigationResources
 > Task :core:writeReleaseAarMetadata
+> Task :src:ar:egydead:generateReleaseRFile
+> Task :src:ar:egydead:checkReleaseAarMetadata
 > Task :core:generateReleaseRFile
-> Task :src:ar:akwam:generateReleaseRFile
-> Task :src:ar:akwam:checkReleaseAarMetadata
-> Task :core:compileReleaseLibraryResources
-> Task :src:ar:akwam:createReleaseCompatibleScreenManifests
-> Task :src:ar:akwam:extractDeepLinksRelease
-> Task :src:ar:akwam:generateExtensionManifest
-> Task :src:ar:akwam:extractProguardFiles
-> Task :src:ar:akwam:mergeReleaseStartupProfile
-> Task :src:ar:akwam:generateReleaseAssets UP-TO-DATE
-> Task :src:ar:akwam:validateSigningRelease
-> Task :src:ar:akwam:writeReleaseAppMetadata
-> Task :src:ar:akwam:mergeReleaseResources
-> Task :src:ar:akwam:writeReleaseSigningConfigVersions
 > Task :core:extractDeepLinksRelease
+> Task :src:ar:egydead:createReleaseCompatibleScreenManifests
+> Task :src:ar:egydead:extractDeepLinksRelease
+> Task :src:ar:egydead:generateExtensionManifest
+> Task :core:compileReleaseLibraryResources
+> Task :src:ar:egydead:extractProguardFiles
+> Task :src:ar:egydead:mergeReleaseStartupProfile
+> Task :src:ar:egydead:generateReleaseAssets UP-TO-DATE
+> Task :src:ar:egydead:validateSigningRelease
+> Task :src:ar:egydead:mergeReleaseResources
+> Task :src:ar:egydead:writeReleaseAppMetadata
+> Task :src:ar:egydead:writeReleaseSigningConfigVersions
 > Task :core:generateReleaseAssets UP-TO-DATE
 > Task :core:mergeReleaseAssets
-> Task :src:ar:akwam:mergeReleaseAssets
-> Task :src:ar:akwam:compressReleaseAssets
+> Task :src:ar:egydead:mergeReleaseAssets
+> Task :src:ar:egydead:compressReleaseAssets
 > Task :core:processReleaseManifest
-> Task :src:ar:akwam:processReleaseMainManifest
-> Task :src:ar:akwam:processReleaseManifest
-> Task :src:ar:akwam:processReleaseManifestForPackage
-> Task :src:ar:akwam:processReleaseResources
-> Task :src:ar:akwam:optimizeReleaseResources
+> Task :src:ar:egydead:processReleaseMainManifest
+> Task :src:ar:egydead:processReleaseManifest
+> Task :src:ar:egydead:processReleaseManifestForPackage
+> Task :src:ar:egydead:processReleaseResources
+> Task :src:ar:egydead:optimizeReleaseResources
 > Task :core:compileReleaseKotlin
 > Task :core:compileReleaseJavaWithJavac NO-SOURCE
 > Task :core:mergeReleaseGeneratedProguardFiles
@@ -98,16 +98,18 @@ Type-safe project accessors is an incubating feature.
 > Task :core:bundleLibRuntimeToJarRelease
 > Task :core:bundleLibCompileToJarRelease
 
-> Task :src:ar:akwam:compileReleaseKotlin FAILED
-e: file:///home/runner/work/aniyomi-extension/aniyomi-extension/src/ar/akwam/src/eu/kanade/tachiyomi/animeextension/ar/akwam/Akwam.kt:277:66 Type annotation class 'org.jspecify.annotations.Nullable' of the inferred type is inaccessible. Check the module classpath for missing or conflicting dependencies.
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build-1798199164946.json
+> Task :src:ar:egydead:compileReleaseKotlin
+e: file:///home/runner/work/aniyomi-extension/aniyomi-extension/src/ar/egydead/src/eu/kanade/tachiyomi/animeextension/ar/egydead/EgyDead.kt:109:25 Unresolved reference 'post'.
+
+> Task :src:ar:egydead:compileReleaseKotlin FAILED
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build-1798394759888.json
 
 [Incubating] Problems report is available at: file:///home/runner/work/aniyomi-extension/aniyomi-extension/build/reports/problems/problems-report.html
 
 FAILURE: Build failed with an exception.
 
 * What went wrong:
-Execution failed for task ':src:ar:akwam:compileReleaseKotlin' (registered by plugin 'com.android.internal.application').
+Execution failed for task ':src:ar:egydead:compileReleaseKotlin' (registered by plugin 'com.android.internal.application').
 > A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
    > Compilation error. See log for more details
 
@@ -117,7 +119,7 @@ Execution failed for task ':src:ar:akwam:compileReleaseKotlin' (registered by pl
 > Get more help at https://help.gradle.org.
 
 * Exception is:
-org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':src:ar:akwam:compileReleaseKotlin' (registered by plugin 'com.android.internal.application').
+org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':src:ar:egydead:compileReleaseKotlin' (registered by plugin 'com.android.internal.application').
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.lambda$executeIfValid$1(ExecuteActionsTaskExecuter.java:135)
 	at org.gradle.internal.Try$Failure.ifSuccessfulOrElse(Try.java:288)
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:133)
@@ -337,5 +339,5 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 1m 37s
+BUILD FAILED in 1m 45s
 68 actionable tasks: 68 executed
