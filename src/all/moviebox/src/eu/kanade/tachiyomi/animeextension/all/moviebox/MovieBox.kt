@@ -302,6 +302,40 @@ class MovieBox : Source() {
         return out.reversed()
     }
 
+    private fun playCall(host: String, id: String, dp: String, se: String, ep: String, nbsp: Boolean): JsonObject? = try {
+        val b = Headers.Builder()
+            .add("User-Agent", UA)
+            .add("Accept", "application/json")
+            .add("X-Client-Info", "{\"timezone\":\"${TimeZone.getDefault().id}\"}")
+            .add("X-Source", "")
+            .add("Referer", "$baseUrl/detail/$dp")
+            .add("X-No-High-Risk-Restrict", "0")
+            .add("X-Vip-Restrict", "1")
+            .add("x-u-aid", deviceAid)
+            .apply {
+                if (nbsp) {
+                    addUnsafeNonAscii("x-fetc-url", "h5sec\u00A0")
+                    addUnsafeNonAscii("x-fetch-thief", "everyday\u00A0")
+                } else {
+                    add("x-fetc-url", "h5sec")
+                    add("x-fetch-thief", "everyday")
+                }
+            }
+            .apply { sessionCookies()?.let { add("Cookie", it) } }
+            .apply { if (region != "auto" && region.isNotEmpty()) add("X-Forwarded-For", region) }
+        val q = "subjectId=$id&detailPath=$dp" + if (se.isNotBlank() && ep.isNotBlank()) "&se=$se&ep=$ep" else ""
+        send { tk ->
+            Request.Builder()
+                .url("$host/wefeed-h5api-bff/subject/play?$q")
+                .headers(b.add("Authorization", "Bearer $tk").build())
+                .get().build()
+        }.obj("data")
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
+
     // =============================== Videos ===============================
 
     override suspend fun getHosterList(episode: SEpisode): List<Hoster> =
@@ -316,42 +350,41 @@ class MovieBox : Source() {
         val domain = get("/media-player/get-domain").str("data")?.trimEnd('/')
             ?: throw Exception("MovieBox: could not get the player server")
         val referer = "$baseUrl/detail/$dp"
-        val play = send { tk ->
-            Request.Builder()
-                .url("$domain/wefeed-h5api-bff/subject/play?subjectId=$id&se=$se&ep=$ep&detailPath=$dp")
-                .headers(
-                    Headers.Builder()
-                        .add("User-Agent", UA)
-                        .add("Accept", "application/json")
-                        .add("X-Client-Info", "{\"timezone\":\"${TimeZone.getDefault().id}\"}")
-                        .add("X-Source", "")
-                        .add("Referer", referer)
-                        .add("X-No-High-Risk-Restrict", "0")
-                        .add("X-Vip-Restrict", "1")
-                        .add("x-u-aid", deviceAid)
-                        .addUnsafeNonAscii("x-fetc-url", "h5sec\u00A0")
-                        .addUnsafeNonAscii("x-fetch-thief", "everyday\u00A0")
-                        .add("Authorization", "Bearer $tk")
-                        .apply { sessionCookies()?.let { add("Cookie", it) } }
-                        .apply { if (region != "auto" && region.isNotEmpty()) add("X-Forwarded-For", region) }
-                        .build(),
-                ).get().build()
-        }.obj("data")
-        val streams = play?.arr("streams").orEmpty()
+        // The same play call is tried against every host and both spellings of the two marker
+        // headers (the site sends a non-breaking space at the end; a plain space is answered with
+        // the promo clip), and the first answer with a real media url wins.
+        var streams: List<JsonObject> = emptyList()
+        var diag = ""
+        // A movie asks with se=0&ep=0 and a series with its own se/ep; asking the wrong way round
+        // answers with an empty stream list, so both shapes are tried.
+        val shapes = if (se == "0" || ep == "0") listOf(se to ep, "1" to "1", "" to "") else listOf(se to ep, "0" to "0", "" to "")
+        for (host in listOf(domain, "https://movieboxhd.net", api).distinct()) {
+            for (nbsp in listOf(true, false)) {
+              for ((se2, ep2) in shapes) {
+                val d = playCall(host, id, dp, se2, ep2, nbsp) ?: continue
+                val all = d.arr("streams")
+                // A real episode is minutes long; the promo clip the server falls back to is 23s.
+                val playable = all.filter {
+                    (it.str("url") ?: "").isNotBlank() &&
+                        ((it["duration"]?.jsonPrimitive?.intOrNull ?: 0) > 120)
+                }
+                if (playable.isNotEmpty()) {
+                    streams = playable
+                }
+                if (diag.isEmpty()) {
+                    diag = "host=${host.substringAfter("//")} nbsp=$nbsp se=$se2 ep=$ep2 streams=${all.size}"
+                }
+                if (streams.isNotEmpty()) break
+              }
+              if (streams.isNotEmpty()) break
+            }
+            if (streams.isNotEmpty()) break
+        }
         if (streams.isEmpty()) {
-            throw Exception(SIGN_IN_HINT)
-        }
-        // MovieBox stopped serving video on the web (checked Dec 25, 2026): /subject/play answers
-        // every title, season and episode with one and the same ~23-second promo clip
-        // ("This version will be discontinued soon / Update now") instead of the real file.
-        // Play it and the user sees a few seconds of ad and a dead player, so stop here with a
-        // message that says what actually happened.
-        val promoOnly = streams.all {
-            val d = it["duration"]?.jsonPrimitive?.intOrNull ?: 0
-            d in 1..120
-        }
-        if (promoOnly) {
-            throw Exception(SIGN_IN_HINT)
+            throw Exception(
+                "MovieBox مبيرجّعش روابط تشغيل للحلقة دي. جرّب حلقة تانية أو غيّر «Region hint» في إعدادات الإضافة.\n" +
+                    "MovieBox returned no playable stream for this episode.\n[diag $diag]",
+            )
         }
         val pref = preferences.getString(PREF_SUB, "ar") ?: "ar"
         val subs = try {
