@@ -294,29 +294,32 @@ class CinemaBox : Source() {
         seasonId: String,
         seasonNumber: Int,
     ): List<SEpisode> {
-        // The details endpoint with ?season_id= returns that season's episodes.
-        // current_season_id is checked so a season is never mixed up.
+        // The season player answers with the episodes AND their video links, so it is asked first;
+        // the episode url carries the season id so the player can be asked again for the streams.
+        val list = apiGet("shows/seasons/player/$seasonId")
+            ?.arr("episodes")?.objects().orEmpty()
+        if (list.isNotEmpty()) {
+            return list.mapIndexedNotNull { index, ep ->
+                val epId = ep.str("id") ?: return@mapIndexedNotNull null
+                val epNumber = ep.str("episode_number")?.toIntOrNull() ?: (index + 1)
+                SEpisode.create().apply {
+                    url = "$epId|$seasonId"
+                    name = "الحلقة $epNumber"
+                    episode_number = epNumber.toFloat()
+                    preview_url = ep.str("image")
+                    if (seasonNumber > 1) name = "موسم $seasonNumber — $name"
+                }
+            }
+        }
+
+        // Fallback: the details endpoint with ?season_id= (checked so a season is never mixed up).
         apiGet("shows/shows/dynamic/$showId?season_id=$seasonId")?.let { d ->
             if (d.obj("post_info")?.str("current_season_id") == seasonId) {
                 val eps = episodesOf(d.arr("sections")?.objects() ?: emptyList(), seasonNumber)
                 if (eps.isNotEmpty()) return eps
             }
         }
-
-        // Fallback: the dedicated season endpoint.
-        val list = apiGet("shows/seasons/player/$seasonId")
-            ?.arr("episodes")?.objects() ?: return emptyList()
-        return list.mapIndexedNotNull { index, ep ->
-            val epId = ep.str("id") ?: return@mapIndexedNotNull null
-            val epNumber = ep.str("episode_number")?.toIntOrNull() ?: (index + 1)
-            SEpisode.create().apply {
-                url = epId
-                name = "الحلقة $epNumber"
-                episode_number = epNumber.toFloat()
-                preview_url = ep.str("image")
-                if (seasonNumber > 1) name = "موسم $seasonNumber — $name"
-            }
-        }
+        return emptyList()
     }
 
     // =============================== Videos ===============================
@@ -329,10 +332,17 @@ class CinemaBox : Source() {
     )
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
-        // The site's own player asks /shows/episodes/{id}/files for an episode's streams;
-        // the older /shows/episodes/player/{id} route now answers 400.
-        val episodeId = hoster.hosterUrl.substringAfterLast("/")
-        val d = apiGet("shows/episodes/$episodeId/files") ?: return emptyList()
+        // Episode urls look like "<episodeId>|<seasonId>". The season player lists every episode of
+        // that season together with its streams, which is what the site's own app plays.
+        val parts = hoster.hosterUrl.split("|")
+        val episodeId = parts[0]
+        val seasonId = parts.getOrNull(1).orEmpty()
+        val d = if (seasonId.isNotBlank()) {
+            val list = apiGet("shows/seasons/player/$seasonId")?.arr("episodes")?.objects().orEmpty()
+            list.firstOrNull { it.str("id") == episodeId }
+        } else {
+            apiGet("shows/episodes/$episodeId/files")
+        } ?: return emptyList()
 
         val subs = d.arr("subtitles")?.objects()?.mapNotNull { s ->
             val url = s.str("vtt") ?: s.str("srt") ?: return@mapNotNull null

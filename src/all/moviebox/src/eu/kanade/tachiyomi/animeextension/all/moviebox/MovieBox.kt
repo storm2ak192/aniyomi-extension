@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension.all.moviebox
 
+import android.webkit.CookieManager
 import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
@@ -25,6 +26,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.util.UUID
 import java.util.TimeZone
 
 class MovieBox : Source() {
@@ -35,7 +37,7 @@ class MovieBox : Source() {
 
     override val name = "MovieBox"
     override val lang = "all"
-    override val baseUrl = "https://moviebox.ph"
+    override val baseUrl = "https://movieboxhd.net"
     override val supportsLatest = false
 
     private val api = "https://h5-api.aoneroom.com/wefeed-h5api-bff"
@@ -72,15 +74,44 @@ class MovieBox : Source() {
     private val region: String
         get() = preferences.getString(PREF_REGION, "auto") ?: "auto"
 
-    private fun baseHeaders(): Headers = Headers.Builder()
-        .add("User-Agent", UA)
-        .add("Accept", "application/json")
-        .add("Referer", "$baseUrl/")
-        .add("Origin", baseUrl)
-        .add("X-Client-Info", "{\"timezone\":\"${TimeZone.getDefault().id}\"}")
-        .add("X-Request-Lang", "en")
-        .apply { if (region != "auto" && region.isNotEmpty()) add("X-Forwarded-For", region) }
-        .build()
+    // Stable per-install id, the same header the web player sends (localStorage "ath_loc_uuid").
+    private val deviceAid: String
+        get() = preferences.getString(PREF_AID, null) ?: UUID.randomUUID().toString().also {
+            preferences.edit().putString(PREF_AID, it).apply()
+        }
+
+    // The site's own web player sends these four headers on /detail and /subject/play; without
+    // them the server answers every play request with a 23-second "update the app" promo clip
+    // instead of the real stream list (checked Dec 29, 2026).
+    private fun webPlayerHeaders(b: Headers.Builder): Headers.Builder = b
+        .add("X-No-High-Risk-Restrict", "0")
+        .add("X-Vip-Restrict", "1")
+        .add("x-u-aid", deviceAid)
+        // The values end with a non-breaking space (U+00A0), exactly like the site's own player;
+        // a plain space is rejected with the promo clip.
+        .addUnsafeNonAscii("x-fetc-url", "h5sec\u00A0")
+        .addUnsafeNonAscii("x-fetch-thief", "everyday\u00A0")
+
+    // A signed-in session from the app's WebView (Open in WebView) is what unlocks the media urls;
+    // without it the API answers with the title and the qualities but no url.
+    private fun webViewCookies(url: String): String? =
+        runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    // The session cookie is set on the site domain; the API sits on another host, so both are sent.
+    private fun sessionCookies(): String? = listOfNotNull(webViewCookies(baseUrl), webViewCookies(api))
+        .distinct().joinToString("; ").takeIf { it.isNotBlank() }
+
+    private fun baseHeaders(): Headers = webPlayerHeaders(
+        Headers.Builder()
+            .add("User-Agent", UA)
+            .add("Accept", "application/json")
+            .add("Referer", "$baseUrl/")
+            .add("Origin", baseUrl)
+            .add("X-Client-Info", "{\"timezone\":\"${TimeZone.getDefault().id}\"}")
+            .add("X-Request-Lang", "en")
+            .apply { if (region != "auto" && region.isNotEmpty()) add("X-Forwarded-For", region) }
+            .apply { sessionCookies()?.let { add("Cookie", it) } },
+    ).build()
 
     private fun saveToken(res: Response) {
         val x = res.header("x-user") ?: return
@@ -128,7 +159,14 @@ class MovieBox : Source() {
     }
 
     private fun get(path: String): JsonObject = send { tk ->
-        Request.Builder().url("$api$path").headers(baseHeaders().newBuilder().add("Authorization", "Bearer $tk").build()).get().build()
+        Request.Builder().url("$api$path")
+            .headers(
+                baseHeaders().newBuilder()
+                    .add("Authorization", "Bearer $tk")
+                    .apply { sessionCookies()?.let { add("Cookie", it) } }
+                    .build(),
+            )
+            .get().build()
     }
 
     private fun post(path: String, body: String): JsonObject = send { tk ->
@@ -277,7 +315,7 @@ class MovieBox : Source() {
         val ep = p[3]
         val domain = get("/media-player/get-domain").str("data")?.trimEnd('/')
             ?: throw Exception("MovieBox: could not get the player server")
-        val referer = "$domain/spa/videoPlayPage/movies/$dp?id=$id&type=/movie/detail&detailSe=$se&detailEp=$ep&lang=en"
+        val referer = "$baseUrl/detail/$dp"
         val play = send { tk ->
             Request.Builder()
                 .url("$domain/wefeed-h5api-bff/subject/play?subjectId=$id&se=$se&ep=$ep&detailPath=$dp")
@@ -288,14 +326,20 @@ class MovieBox : Source() {
                         .add("X-Client-Info", "{\"timezone\":\"${TimeZone.getDefault().id}\"}")
                         .add("X-Source", "")
                         .add("Referer", referer)
+                        .add("X-No-High-Risk-Restrict", "0")
+                        .add("X-Vip-Restrict", "1")
+                        .add("x-u-aid", deviceAid)
+                        .addUnsafeNonAscii("x-fetc-url", "h5sec\u00A0")
+                        .addUnsafeNonAscii("x-fetch-thief", "everyday\u00A0")
                         .add("Authorization", "Bearer $tk")
+                        .apply { sessionCookies()?.let { add("Cookie", it) } }
                         .apply { if (region != "auto" && region.isNotEmpty()) add("X-Forwarded-For", region) }
                         .build(),
                 ).get().build()
         }.obj("data")
         val streams = play?.arr("streams").orEmpty()
         if (streams.isEmpty()) {
-            throw Exception("MovieBox: no stream for this episode (it may be region-limited or not available on the web). Try another Region hint in the extension settings.")
+            throw Exception(SIGN_IN_HINT)
         }
         // MovieBox stopped serving video on the web (checked Dec 25, 2026): /subject/play answers
         // every title, season and episode with one and the same ~23-second promo clip
@@ -307,13 +351,7 @@ class MovieBox : Source() {
             d in 1..120
         }
         if (promoOnly) {
-            throw Exception(
-                "MovieBox أوقفت التشغيل على الويب: بدل الحلقة السيرفر بيرجع فيديو تعريفي ٢٣ ثانية " +
-                    "(نفس الفيديو لكل الأفلام والمسلسلات). ده من عند MovieBox نفسها مش عطل في الإضافة. " +
-                    "استخدم تطبيق MovieBox الرسمي، أو مصدر تاني زي أكوام.\n" +
-                    "MovieBox no longer plays video on the web: every title now returns the same " +
-                    "23-second promo clip instead of the episode. Use the official MovieBox app or another source.",
-            )
+            throw Exception(SIGN_IN_HINT)
         }
         val pref = preferences.getString(PREF_SUB, "ar") ?: "ar"
         val subs = try {
@@ -353,10 +391,20 @@ class MovieBox : Source() {
     }
 }
 
+// MovieBox now only hands out media urls to a signed-in session: the title page works, but the
+// play call answers with the 23-second promo clip (or no stream) until the account is signed in.
+private val SIGN_IN_HINT = (
+    "MovieBox بقت محتاجة تسجيل دخول: افتح movieboxhd.net من «فتح في WebView» جوه التطبيق، " +
+        "سجّل الدخول مرة واحدة (جوجل أو إيميل)، وبعد كده الإضافة هتشغّل الحلقات عادي.\n" +
+        "MovieBox now only plays for a signed-in session: open movieboxhd.net in the app's WebView " +
+        "(Open in WebView), sign in once, then this source plays."
+    )
+
 private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 private const val PREF_TOKEN = "guest_token"
 private const val PREF_REGION = "region_ip"
 private const val PREF_SUB = "sub_lang"
+private const val PREF_AID = "device_aid"
 private val REGION_NAMES = arrayOf("Auto (my own network)", "Saudi Arabia", "Indonesia", "Egypt", "United States")
 private val REGION_VALUES = arrayOf("auto", "188.54.10.20", "114.122.10.5", "41.130.12.34", "8.8.8.8")
 

@@ -16,6 +16,7 @@ import eu.kanade.tachiyomi.animesource.model.Video
 import extensions.utils.QualityUtils
 import extensions.utils.Source
 import extensions.utils.get
+import extensions.utils.post
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -23,8 +24,11 @@ import kotlinx.coroutines.coroutineScope
 import okhttp3.CacheControl
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Response
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
 import java.util.Locale
 
 /**
@@ -127,6 +131,22 @@ class NetMirror : Source() {
             .apply { webViewCookies(encoded.toString())?.let { add("Cookie", it) } }
             .build()
         val response: Response = plainClient.get(encoded, headers, CacheControl.FORCE_NETWORK, false)
+        if (response.isSuccessful) response.body.string() else null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** POST a small url-encoded form, carrying the WebView session cookie. */
+    private suspend fun postForm(url: String, form: Map<String, String>): String? = try {
+        val encoded = form.entries.joinToString("&") {
+            "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}"
+        }.toRequestBody("application/x-www-form-urlencoded".toMediaType())
+        val h = headers.newBuilder()
+            .apply { webViewCookies(url)?.let { add("Cookie", it) } }
+            .build()
+        val response = plainClient.post(url.toHttpUrl(), h, encoded, false)
         if (response.isSuccessful) response.body.string() else null
     } catch (e: CancellationException) {
         throw e
@@ -256,15 +276,43 @@ class NetMirror : Source() {
     )
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
-        val raw = call(withQuery(apiUrl("playlist.php"), mapOf("id" to hoster.hosterUrl))) ?: signIn()
+        val episodeId = hoster.hosterUrl
+        // The site's own player asks /play.php for a signed token, then asks playlist.php on the
+        // player host with that token; without it every HLS link comes back as "in=unknown" and
+        // the playlist is empty (the player then says "unrecognized file format").
+        val playRaw = postForm("$baseUrl/play.php", mapOf("id" to episodeId)) ?: signIn()
+        val play = NetMirrorParsing.playInfo(playRaw)
+        val origin = play?.first?.let { runCatching { it.toHttpUrl().newBuilder().build() }.getOrNull() }
+            ?.let { "${it.scheme}://${it.host}" }
+        val playToken = play?.second
+        val raw = if (origin != null && playToken != null) {
+            call(
+                withQuery(
+                    "$origin/playlist.php",
+                    mapOf(
+                        "id" to episodeId,
+                        "t" to (hoster.hosterUrl),
+                        "tm" to (System.currentTimeMillis() / 1000).toString(),
+                        "h" to playToken,
+                    ),
+                ),
+            )
+        } else {
+            null
+        } ?: call(withQuery(apiUrl("playlist.php"), mapOf("id" to episodeId))) ?: signIn()
+
         val playlist = NetMirrorParsing.playlist(raw)
         if (playlist.sources.isEmpty()) return emptyList()
 
+        val base = origin ?: baseUrl
         val subtitles = playlist.subtitles.map { Track(it.url, it.label) }
-        val headers = headers.newBuilder().add("Referer", "$baseUrl/home?app=1").build()
+        val headers = headers.newBuilder()
+            .add("Referer", "$baseUrl/home?app=1")
+            .apply { webViewCookies(base)?.let { add("Cookie", it) } }
+            .build()
 
         return playlist.sources.mapNotNull { source ->
-            val url = if (source.url.startsWith("http")) source.url else "$baseUrl${source.url}"
+            val url = if (source.url.startsWith("http")) source.url else "$base$source.url"
             val height = NetMirrorParsing.qualityHeight(source.label)
             Video(
                 videoUrl = url,

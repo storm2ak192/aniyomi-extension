@@ -86,6 +86,14 @@ internal object NetMirrorParsing {
         }
     }
 
+    /** The player url and the signed token that /play.php hands out before a playlist is readable. */
+    fun playInfo(raw: String): Pair<String, String>? {
+        val root = parse(raw) as? JsonObject ?: return null
+        val url = root.str("u") ?: return null
+        val token = root.str("h") ?: return null
+        return url to token
+    }
+
     fun playlist(raw: String): Playlist {
         val root = parse(raw) ?: return Playlist(emptyList(), emptyList())
         val entries: List<JsonElement> = when (root) {
