@@ -6,7 +6,7 @@ plugins {
 
 extension {
     name = "NetMirror"
-    versionCode = 1
+    versionCode = 2
     contentWarning = ContentWarning.SAFE
 }
 
