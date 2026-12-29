@@ -166,10 +166,11 @@ class NetMirror : Source() {
     // request is answered with the sign-in page, so every call comes back empty. Say what to do
     // instead of showing an empty catalogue.
     private fun signIn(): Nothing = throw Exception(
-        "NetMirror بقت محتاجة تسجيل دخول: افتح $baseUrl من «فتح في WebView» جوه التطبيق، " +
-            "اعمل تسجيل دخول بجوجل مرة واحدة، وبعد كده الإضافة هتشتغل عادي.\n" +
-            "NetMirror now needs a signed-in session: open $baseUrl in the app's WebView " +
-            "(Open in WebView), sign in with Google once, then this source works.",
+        "NetMirror محتاجة كوكيز الموقع: افتح $baseUrl من «فتح في WebView» جوه التطبيق " +
+            "وسيبه يحمّل الصفحة الرئيسية مرة واحدة (مش لازم حساب)، وبعد كده الإضافة هتشتغل.\n" +
+            "NetMirror needs the site's own cookies: open $baseUrl in the app's WebView " +
+            "(Open in WebView) and let the home page load once (no account needed), then this " +
+            "source works. Without them the site answers 403.",
     )
 
     // =============================== Lists ================================
