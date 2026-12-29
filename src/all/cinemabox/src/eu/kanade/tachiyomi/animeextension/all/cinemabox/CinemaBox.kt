@@ -365,7 +365,7 @@ class CinemaBox : Source() {
                 list.firstOrNull { it.str("id") == episodeId }
             } else {
                 apiGet("shows/episodes/$episodeId/files")
-            } ?: return emptyList()
+            } ?: throw Exception(SESSION_HINT)
 
         val subs = d.arr("subtitles")?.objects()?.mapNotNull { s ->
             val url = s.str("vtt") ?: s.str("srt") ?: return@mapNotNull null
@@ -377,7 +377,7 @@ class CinemaBox : Source() {
             "Dalvik/2.1.0 (Linux; U; Android 14; 23043RP34G Build/UKQ1.240624.001)",
         )
 
-        return d.arr("videos")?.objects()?.mapNotNull { v ->
+        val videos = d.arr("videos")?.objects()?.mapNotNull { v ->
             val url = v.str("url") ?: return@mapNotNull null
             val quality = v.str("quality") ?: ""
             Video(
@@ -390,8 +390,20 @@ class CinemaBox : Source() {
                 subtitleTracks = subs,
             )
         } ?: emptyList()
+        if (videos.isEmpty()) throw Exception(SESSION_HINT)
+        return videos
     }
 }
 
 private const val DEFAULT_DOMAIN = "https://pucinema.albox.co"
 private const val PREF_DOMAIN = "domain"
+
+// The site moved the season and episode routes behind a signed-in session (checked Dec 29, 2026):
+// without one they answer "access denied" (AUTH_80) and the only anonymous route, the season
+// player, still lists episode ids the site itself rejects as missing, with storage files that 404.
+private val SESSION_HINT = (
+    "CinemaBox بقت محتاجة تسجيل دخول: افتح pucinema.albox.co من «فتح في WebView» جوه التطبيق " +
+        "وسجّل الدخول مرة واحدة، وبعد كده الإضافة هتشغّل الحلقات عادي.\n" +
+        "CinemaBox now needs a signed-in session: open pucinema.albox.co in the app's WebView " +
+        "(Open in WebView), sign in once, then this source plays."
+    )
