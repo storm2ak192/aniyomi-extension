@@ -142,10 +142,20 @@ class NetMirror : Source() {
 
     private fun poster(id: String): String = "https://imgcdn.kim/poster/v/$id.jpg"
 
+    // The site now needs a signed-in session for everything (checked Dec 29, 2026): an anonymous
+    // request is answered with the sign-in page, so every call comes back empty. Say what to do
+    // instead of showing an empty catalogue.
+    private fun signIn(): Nothing = throw Exception(
+        "NetMirror بقت محتاجة تسجيل دخول: افتح $baseUrl من «فتح في WebView» جوه التطبيق، " +
+            "اعمل تسجيل دخول بجوجل مرة واحدة، وبعد كده الإضافة هتشتغل عادي.\n" +
+            "NetMirror now needs a signed-in session: open $baseUrl in the app's WebView " +
+            "(Open in WebView), sign in with Google once, then this source works.",
+    )
+
     // =============================== Lists ================================
 
     override suspend fun getPopularAnime(page: Int): AnimesPage {
-        val html = call("$baseUrl/home?app=1") ?: return AnimesPage(emptyList(), false)
+        val html = call("$baseUrl/home?app=1") ?: signIn()
         val ids = NetMirrorParsing.homeIds(html)
         val slice = ids.drop((page - 1) * PAGE_SIZE).take(PAGE_SIZE)
         if (slice.isEmpty()) return AnimesPage(emptyList(), false)
@@ -171,7 +181,7 @@ class NetMirror : Source() {
     override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
         val q = query.trim()
         if (q.isEmpty()) return getPopularAnime(page)
-        val raw = call(withQuery(apiUrl("search.php"), mapOf("s" to q))) ?: return AnimesPage(emptyList(), false)
+        val raw = call(withQuery(apiUrl("search.php"), mapOf("s" to q))) ?: signIn()
         val animes = NetMirrorParsing.searchResults(raw).map { item ->
             SAnime.create().apply {
                 url = item.id
@@ -199,7 +209,7 @@ class NetMirror : Source() {
     // ============================== Episodes ==============================
 
     override suspend fun getEpisodeList(anime: SAnime): List<SEpisode> {
-        val raw = call(withQuery(apiUrl("post.php"), mapOf("id" to anime.url))) ?: return emptyList()
+        val raw = call(withQuery(apiUrl("post.php"), mapOf("id" to anime.url))) ?: signIn()
         val post = NetMirrorParsing.post(raw)
         val episodes = mutableListOf<SEpisode>()
 
@@ -246,7 +256,7 @@ class NetMirror : Source() {
     )
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
-        val raw = call(withQuery(apiUrl("playlist.php"), mapOf("id" to hoster.hosterUrl))) ?: return emptyList()
+        val raw = call(withQuery(apiUrl("playlist.php"), mapOf("id" to hoster.hosterUrl))) ?: signIn()
         val playlist = NetMirrorParsing.playlist(raw)
         if (playlist.sources.isEmpty()) return emptyList()
 
