@@ -6,7 +6,7 @@ plugins {
 
 extension {
     name = "CinemaBox"
-    versionCode = 7
+    versionCode = 8
     contentWarning = ContentWarning.SAFE
 }
 
