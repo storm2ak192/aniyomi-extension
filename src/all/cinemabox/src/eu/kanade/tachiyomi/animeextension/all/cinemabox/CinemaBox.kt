@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension.all.cinemabox
 
+import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.preference.EditTextPreference
 import eu.kanade.tachiyomi.animesource.model.HttpServer
@@ -98,8 +99,15 @@ class CinemaBox : Source() {
         "X-ISP-ID" to "1",
     )
 
+    // The site's own app talks to /api/v4 signed in; the season and episode routes answer
+    // "access denied" (AUTH_80) without that session. The session from the app's WebView
+    // (Open in WebView -> sign in once) is sent along with every request.
+    private fun sessionCookies(): String? =
+        runCatching { CookieManager.getInstance().getCookie(baseUrl) }.getOrNull()?.takeIf { it.isNotBlank() }
+
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
         .apply { baseHeaders.forEach { (k, v) -> set(k, v) } }
+        .apply { sessionCookies()?.let { set("Cookie", it) } }
 
     // =============================== Json ================================
 
@@ -244,6 +252,17 @@ class CinemaBox : Source() {
             }
             seasons.add(number to sid)
         }
+        // Signed in, the site lists every season of a show; without that the details response only
+        // carries the season it happens to show.
+        if (seasons.isEmpty()) {
+            val items = apiGet("shows/seasons/$id")?.arr("seasons")?.objects().orEmpty()
+            items.forEachIndexed { index, card ->
+                val sid = card.str("id") ?: return@forEachIndexed
+                if (seasons.any { it.second == sid }) return@forEachIndexed
+                val number = card.firstNumber("season_number") ?: card.firstNumber("title") ?: (index + 1)
+                seasons.add(number to sid)
+            }
+        }
         if (currentSeasonId != null && seasons.none { it.second == currentSeasonId }) {
             seasons.add(
                 (info.str("season_number")?.toDoubleOrNull()?.toInt() ?: 1) to currentSeasonId,
@@ -337,12 +356,16 @@ class CinemaBox : Source() {
         val parts = hoster.hosterUrl.split("|")
         val episodeId = parts[0]
         val seasonId = parts.getOrNull(1).orEmpty()
-        val d = if (seasonId.isNotBlank()) {
-            val list = apiGet("shows/seasons/player/$seasonId")?.arr("episodes")?.objects().orEmpty()
-            list.firstOrNull { it.str("id") == episodeId }
-        } else {
-            apiGet("shows/episodes/$episodeId/files")
-        } ?: return emptyList()
+        // Signed in, the episode route hands out the current links for that episode; the season
+        // player is the anonymous fallback (its stored links are often dead).
+        val signed = apiGet("shows/episodes/$episodeId")
+        val d = signed?.takeIf { it.arr("videos")?.objects()?.isNotEmpty() == true }
+            ?: if (seasonId.isNotBlank()) {
+                val list = apiGet("shows/seasons/player/$seasonId")?.arr("episodes")?.objects().orEmpty()
+                list.firstOrNull { it.str("id") == episodeId }
+            } else {
+                apiGet("shows/episodes/$episodeId/files")
+            } ?: return emptyList()
 
         val subs = d.arr("subtitles")?.objects()?.mapNotNull { s ->
             val url = s.str("vtt") ?: s.str("srt") ?: return@mapNotNull null
