@@ -119,6 +119,13 @@ internal object NetMirrorParsing {
         return Playlist(sources.distinctBy { it.url }, subtitles.distinctBy { it.url })
     }
 
+    /** Variant playlist urls inside an HLS master playlist, best first. */
+    fun variants(master: String): List<String> = master.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") }
+        .filter { it.contains(".m3u8") }
+        .toList()
+
     /** Poster ids on the home page; titles are fetched separately. */
     fun homeIds(html: String): List<String> = Regex("""data-post="(\d+)"""").findAll(html).map { it.groupValues[1] }.distinct().toList()
 

@@ -304,25 +304,55 @@ class NetMirror : Source() {
         val playlist = NetMirrorParsing.playlist(raw)
         if (playlist.sources.isEmpty()) return emptyList()
 
+        // The unsigned links ("in=unknown") are an empty playlist; say so instead of handing the
+        // player something it can only report as a load failure.
+        if (playlist.sources.all { it.url.contains("in=unknown") }) {
+            throw Exception(
+                "NetMirror: السيرفر رجّع روابط من غير توقيع. سجّل الدخول من «فتح في WebView» " +
+                    "على $baseUrl ثم أعد المحاولة.\n" +
+                    "NetMirror returned unsigned stream links. Sign in from the app's WebView on " +
+                    "$baseUrl and try again.",
+            )
+        }
+
         val base = origin ?: baseUrl
         val subtitles = playlist.subtitles.map { Track(it.url, it.label) }
         val headers = headers.newBuilder()
             .add("Referer", "$baseUrl/home?app=1")
-            .apply { webViewCookies(base)?.let { add("Cookie", it) } }
             .build()
 
-        return playlist.sources.mapNotNull { source ->
+        val out = mutableListOf<Video>()
+        for (source in playlist.sources) {
             val url = if (source.url.startsWith("http")) source.url else "$base$source.url"
             val height = NetMirrorParsing.qualityHeight(source.label)
-            Video(
-                videoUrl = url,
-                videoTitle = listOfNotNull(platform, source.label.ifEmpty { null }, height?.let { "${it}p" })
-                    .distinct().joinToString(" "),
-                resolution = height,
-                headers = headers,
-                subtitleTracks = subtitles,
-            )
+            // The master playlist only points at the quality playlists; handing those over directly
+            // keeps the player off the site's own host.
+            val variants = call(url)?.let { NetMirrorParsing.variants(it) }.orEmpty()
+            if (variants.isEmpty()) {
+                out += Video(
+                    videoUrl = url,
+                    videoTitle = listOfNotNull(platform, source.label.ifEmpty { null }, height?.let { "${it}p" })
+                        .distinct().joinToString(" "),
+                    resolution = height,
+                    headers = headers,
+                    subtitleTracks = subtitles,
+                )
+            } else {
+                for (variant in variants) {
+                    val h = Regex("""/(\d{3,4})p/""").find(variant)?.groupValues?.get(1)?.toIntOrNull()
+                        ?: height
+                    out += Video(
+                        videoUrl = variant,
+                        videoTitle = listOfNotNull(platform, h?.let { "${it}p" })
+                            .distinct().joinToString(" "),
+                        resolution = h,
+                        headers = headers,
+                        subtitleTracks = subtitles,
+                    )
+                }
+            }
         }
+        return out.distinctBy { it.videoUrl }.sortedByDescending { it.resolution ?: 0 }
     }
 }
 

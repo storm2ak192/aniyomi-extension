@@ -377,8 +377,11 @@ class MovieBox : Source() {
         val vh = Headers.Builder().add("User-Agent", UA).add("Referer", "$domain/")
             .apply { if (region != "auto" && region.isNotEmpty()) add("X-Forwarded-For", region) }
             .build()
+        // HD qualities come back VIP-locked with an empty url for a guest; keeping them would put
+        // an unplayable entry first in the list, which is what the player reports as
+        // "no available video".
         return streams.mapNotNull { s ->
-            val u = s.str("url") ?: return@mapNotNull null
+            val u = s.str("url")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val h = s.str("resolutions")?.toIntOrNull()
             Video(
                 videoUrl = u,
