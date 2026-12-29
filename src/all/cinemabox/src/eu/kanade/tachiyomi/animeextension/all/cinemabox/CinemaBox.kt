@@ -323,14 +323,16 @@ class CinemaBox : Source() {
 
     override suspend fun getHosterList(episode: SEpisode): List<Hoster> = listOf(
         Hoster(
-            hosterUrl = "$api/shows/episodes/player/${episode.url}",
+            hosterUrl = episode.url,
             hosterName = "CinemaBox",
         ),
     )
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
-        val playerId = hoster.hosterUrl.substringAfterLast("/")
-        val d = apiGet("shows/episodes/player/$playerId") ?: return emptyList()
+        // The site's own player asks /shows/episodes/{id}/files for an episode's streams;
+        // the older /shows/episodes/player/{id} route now answers 400.
+        val episodeId = hoster.hosterUrl.substringAfterLast("/")
+        val d = apiGet("shows/episodes/$episodeId/files") ?: return emptyList()
 
         val subs = d.arr("subtitles")?.objects()?.mapNotNull { s ->
             val url = s.str("vtt") ?: s.str("srt") ?: return@mapNotNull null
@@ -358,5 +360,5 @@ class CinemaBox : Source() {
     }
 }
 
-private const val DEFAULT_DOMAIN = "https://cinema.albox.co"
+private const val DEFAULT_DOMAIN = "https://pucinema.albox.co"
 private const val PREF_DOMAIN = "domain"
