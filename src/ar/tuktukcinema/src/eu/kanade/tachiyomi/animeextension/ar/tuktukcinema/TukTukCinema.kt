@@ -502,7 +502,7 @@ class TukTukCinema : Source() {
     }
 
     override suspend fun getVideoList(hoster: Hoster): List<Video> {
-        val url = hoster.hosterUrl
+        val url = playerUrl(hoster.hosterUrl)
         if (!url.contains(PLAYER_PATH)) {
             val extraction = TukTukExtractors.videosFromHoster(plainClient, hoster, baseUrl, userAgent)
             if (extraction.videos.isEmpty()) throw Exception(noStreamMsg(hoster.hosterName))
@@ -570,9 +570,22 @@ class TukTukCinema : Source() {
 
     private fun collectServers(doc: Document, into: MutableMap<String, String>) {
         val counters = mutableMapOf<String, Int>()
-        doc.select(".watch--servers--list li[data-link]").forEach { li ->
-            val link = li.attr("data-link").trim()
-            if (link.isBlank() || into.containsKey(link)) return@forEach
+        // The theme used to print the player address in `data-link`; it now prints it in
+        // `data-src` on `li.server--item` (checked Dec 30, 2026), and the value is a path on the
+        // site itself ("/e/<token>") that redirects to the player. Both shapes are read.
+        val items = doc.select(".watch--servers--list li[data-link], .watch--servers--list li[data-src]")
+            .ifEmpty { doc.select("li.server--item[data-src], .server--item[data-src]") }
+            .ifEmpty { doc.select("li[data-src]") }
+        items.forEach { li ->
+            val raw = li.attr("data-link").ifBlank { li.attr("data-src") }.trim()
+            if (raw.isBlank()) return@forEach
+            val link = when {
+                raw.startsWith("http://") || raw.startsWith("https://") -> raw
+                raw.startsWith("//") -> "https:$raw"
+                raw.startsWith("/") -> baseUrl + raw
+                else -> raw
+            }
+            if (into.containsKey(link)) return@forEach
             val host = li.text().trim().ifBlank { "سيرفر" }
             val index = (counters[host] ?: 0) + 1
             counters[host] = index
@@ -606,6 +619,22 @@ class TukTukCinema : Source() {
 
     private fun driverKeyOf(name: String): String = name.lowercase().replace(" ", "")
 
+
+    // The site's own watch link ("/e/<token>") is a redirect to the player host; the redirect is
+    // followed once so the player page itself is what gets parsed.
+    private suspend fun playerUrl(raw: String): String {
+        if (raw.contains(PLAYER_PATH)) return raw
+        return try {
+            plainClient.get(raw.toHttpUrl(), headers(raw, "$baseUrl/"), CacheControl.FORCE_NETWORK, false).use { response ->
+                val finalUrl = response.request.url.toString()
+                if (finalUrl.contains(PLAYER_PATH)) finalUrl else raw
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            raw
+        }
+    }
 
     // The player page is a small app; its real stream list (every quality and host) comes from an
     // Inertia partial reload of the same URL, which is what the site's own player does.
