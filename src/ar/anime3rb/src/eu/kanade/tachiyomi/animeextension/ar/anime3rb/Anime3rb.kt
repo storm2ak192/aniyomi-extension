@@ -38,6 +38,8 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.util.Locale
 import kotlin.coroutines.resume
+import extensions.utils.FileSize
+import extensions.utils.parallelMap
 
 /**
  * Anime3rb source, written from scratch from the public pages of the site.
@@ -482,10 +484,13 @@ class Anime3rb : Source() {
             .add("User-Agent", headers["User-Agent"] ?: "")
             .build()
 
-        val videos = Anime3rbParsing.parseSources(raw).map { item ->
+        val sources = Anime3rbParsing.parseSources(raw)
+        // A direct file carries its own size; an HLS playlist has none, so it stays unlabelled.
+        val sizes = sources.parallelMap { FileSize.of(client, it.url, videoHeaders) }
+        val videos = sources.mapIndexed { index, item ->
             Video(
                 videoUrl = item.url,
-                videoTitle = "Anime3rb - ${item.label}",
+                videoTitle = FileSize.withSize("Anime3rb - ${item.label}", sizes[index]),
                 resolution = item.resolution,
                 headers = videoHeaders,
             )
