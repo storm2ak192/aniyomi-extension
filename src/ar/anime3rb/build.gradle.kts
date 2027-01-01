@@ -6,7 +6,7 @@ plugins {
 
 extension {
     name = "Anime3rb"
-    versionCode = 11
+    versionCode = 12
     contentWarning = ContentWarning.SAFE
 }
 
