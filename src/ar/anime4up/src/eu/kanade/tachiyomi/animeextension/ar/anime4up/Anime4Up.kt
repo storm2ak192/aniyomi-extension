@@ -34,6 +34,8 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
 import kotlin.random.Random
+import extensions.utils.FileSize
+import extensions.utils.parallelMap
 
 class Anime4Up : Source() {
 
@@ -321,17 +323,18 @@ class Anime4Up : Source() {
         val episodeId = hoster.memo["epid"]?.jsonPrimitive?.contentOrNull
         val target = resolveToken(hoster.hosterUrl, referer, episodeId) ?: hoster.hosterUrl
 
-        return resolveLink(target, referer, hoster.hosterName)
-            .distinctBy { it.url }
-            .map { link ->
-                Video(
-                    videoUrl = link.url,
-                    videoTitle = link.label,
-                    resolution = QualityUtils.heightOf(link.quality) ?: QualityUtils.heightOf(link.label),
-                    headers = headersFor(link.referer ?: referer),
-                    audioTracks = link.audio.map { Track(it, "Audio") },
-                )
-            }
+        val links = resolveLink(target, referer, hoster.hosterName).distinctBy { it.url }
+        // A direct file carries its own size; an HLS playlist has none, so it stays unlabelled.
+        val sizes = links.parallelMap { FileSize.of(client, it.url, headersFor(it.referer ?: referer)) }
+        return links.mapIndexed { index, link ->
+            Video(
+                videoUrl = link.url,
+                videoTitle = FileSize.withSize(link.label, sizes[index]),
+                resolution = QualityUtils.heightOf(link.quality) ?: QualityUtils.heightOf(link.label),
+                headers = headersFor(link.referer ?: referer),
+                audioTracks = link.audio.map { Track(it, "Audio") },
+            )
+        }
     }
 
     /**
