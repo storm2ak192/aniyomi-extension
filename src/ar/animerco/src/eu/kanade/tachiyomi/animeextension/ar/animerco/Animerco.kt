@@ -31,6 +31,8 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
 import kotlin.random.Random
+import extensions.utils.FileSize
+import extensions.utils.parallelMap
 
 class Animerco : Source() {
 
@@ -347,16 +349,17 @@ class Animerco : Source() {
         val playerUrl = freshEmbedUrl(hoster, referer) ?: hoster.hosterUrl
         if (playerUrl.isEmpty()) return emptyList()
 
-        return resolvePlayer(playerUrl, referer, hoster.hosterName)
-            .distinctBy { it.url }
-            .map { link ->
-                Video(
-                    videoUrl = link.url,
-                    videoTitle = link.label,
-                    resolution = QualityUtils.heightOf(link.quality) ?: QualityUtils.heightOf(link.label),
-                    headers = headersFor(link.referer ?: referer),
-                )
-            }
+        val links = resolvePlayer(playerUrl, referer, hoster.hosterName).distinctBy { it.url }
+        // A direct file carries its own size; an HLS playlist has none, so it stays unlabelled.
+        val sizes = links.parallelMap { FileSize.of(client, it.url, headersFor(it.referer ?: referer)) }
+        return links.mapIndexed { index, link ->
+            Video(
+                videoUrl = link.url,
+                videoTitle = FileSize.withSize(link.label, sizes[index]),
+                resolution = QualityUtils.heightOf(link.quality) ?: QualityUtils.heightOf(link.label),
+                headers = headersFor(link.referer ?: referer),
+            )
+        }
     }
 
     /** The embed URL printed in the page expires, so ask the player endpoint for a fresh one. */
