@@ -6,7 +6,7 @@ plugins {
 
 extension {
     name = "EgyDead"
-    versionCode = 14
+    versionCode = 15
     contentWarning = ContentWarning.SAFE
 }
 
