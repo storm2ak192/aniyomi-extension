@@ -25,6 +25,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Response
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import extensions.utils.FileSize
 
 /**
  * EgyDead (Arabic) - movies, series and anime, subtitled and dubbed.
@@ -401,10 +402,12 @@ class EgyDead : Source() {
             .add("Referer", url)
             .add("Accept", "*/*")
             .build()
+        // A direct file carries its own size; an HLS playlist has none, so it stays unlabelled.
+        val size = FileSize.of(client, stream, videoHeaders)
         return listOf(
             Video(
                 videoUrl = stream,
-                videoTitle = label.ifBlank { host },
+                videoTitle = FileSize.withSize(label.ifBlank { host }, size),
                 resolution = EgyDeadParsing.heightOf(label, null),
                 headers = videoHeaders,
             ),
