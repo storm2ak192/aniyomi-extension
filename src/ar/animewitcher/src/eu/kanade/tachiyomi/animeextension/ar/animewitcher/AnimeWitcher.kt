@@ -29,6 +29,7 @@ import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import extensions.utils.FileSize
 
 class AnimeWitcher : Source() {
 
@@ -533,10 +534,12 @@ class AnimeWitcher : Source() {
             Headers.headersOf("User-Agent", "Mozilla/5.0")
         }
 
+        // A direct file carries its own size; an HLS playlist has none, so it stays unlabelled.
+        val size = FileSize.of(client, url, headers)
         return listOf(
             Video(
                 videoUrl = url,
-                videoTitle = hoster.hosterName,
+                videoTitle = FileSize.withSize(hoster.hosterName, size),
                 resolution = hoster.hosterName.filter { it.isDigit() }
                     .takeIf { it.isNotBlank() }
                     ?.toIntOrNull(),
