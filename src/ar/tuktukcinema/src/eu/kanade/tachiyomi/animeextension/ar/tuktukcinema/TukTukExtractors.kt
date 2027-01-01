@@ -21,7 +21,7 @@ import okhttp3.OkHttpClient
  *   is served with a `.txt` name even though it is HLS.
  * - mixdrop (`/e/<id>`): a packed page whose `MDCore.wurl` is the file. When the uploader's file
  *   is gone the page says so instead, and no extractor can bring it back.
- * - krakenfiles (`/embed-video/<id>`): the page prints the file address; a deleted file answers 404.
+ * - krakenfiles: no longer extractable, see the branch below.
  *
  * A page that says the file was deleted is reported as [Extraction.dead] so the caller can drop
  * that server instead of offering a page the player cannot open.
@@ -42,8 +42,12 @@ object TukTukExtractors {
             when {
                 DOOD_REGEX.containsMatchIn(url) ->
                     Extraction(dood(client, url, hoster.hosterName, userAgent, referer, cookies))
-                "krakenfiles" in url ->
-                    krakenfiles(client, url, hoster.hosterName, userAgent, referer, cookies)
+                // KrakenFiles hides its file behind an invisible reCAPTCHA plus a fingerprint form
+                // (checked Jan 1, 2027): the embed page carries no source at all, and the address is
+                // only handed out after the browser check, which no plain request can pass. The
+                // server is dropped instead of being offered as a page the app's player opens as
+                // "unrecognized file format".
+                "krakenfiles" in url -> Extraction(emptyList(), dead = true)
                 "mixdrop" in url ->
                     mixdrop(client, url, hoster.hosterName, userAgent, referer, cookies)
                 EARNY_REGEX.containsMatchIn(url) ->
@@ -142,28 +146,6 @@ object TukTukExtractors {
             ?: return Extraction(emptyList())
         val fixed = if (stream.startsWith("//")) "https:$stream" else stream
         return Extraction(listOf(video(fixed, label, qualityOf(fetched.html), "mixdrop", url, userAgent)))
-    }
-
-    // ============================= krakenfiles ============================
-
-    // The embed page prints the file address (a plain mp4) in its markup. A deleted file answers
-    // 404 before there is any markup at all.
-    private suspend fun krakenfiles(
-        client: OkHttpClient,
-        url: String,
-        label: String,
-        userAgent: String,
-        referer: String,
-        cookies: String? = null,
-    ): Extraction {
-        val fetched = page(client, url, userAgent, referer, cookies) ?: return Extraction(emptyList())
-        if (fetched.status == 404 || isDead(fetched.html)) return Extraction(emptyList(), dead = true)
-        val text = (unpackFirst(fetched.html) ?: fetched.html).replace("\\/", "/")
-        val stream = STREAM.find(text)?.let { if (it.groupValues.size > 1) it.groupValues[1] else it.value }
-            ?: PROTO_STREAM.find(text)?.value
-            ?: return Extraction(emptyList())
-        val fixed = if (stream.startsWith("//")) "https:$stream" else stream
-        return Extraction(listOf(video(fixed, label, qualityOf(fetched.html), "krakenfiles", url, userAgent)))
     }
 
     // =============================== packed ===============================
