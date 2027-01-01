@@ -35,6 +35,8 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.util.concurrent.TimeUnit
+import extensions.utils.FileSize
+import extensions.utils.parallelMap
 
 /**
  * TukTukCinema (Arabic) - movies, series, anime and TV shows.
@@ -534,7 +536,7 @@ class TukTukCinema : Source() {
             }.awaitAll()
         }
 
-        return resolved
+        val entries = resolved
             .mapNotNull { (mirror, extraction) ->
                 val video = extraction.videos.firstOrNull()
                 when {
@@ -544,14 +546,18 @@ class TukTukCinema : Source() {
                 }
             }
             .sortedBy { if (it.playable) 0 else 1 }
-            .map { entry ->
-                val video = entry.video
-                if (video == null) {
-                    Video(entry.mirror.link, titleFor(entry.mirror), headers = headers(entry.mirror.link, "$baseUrl/"))
-                } else {
-                    Video(video.videoUrl, titleFor(entry.mirror), headers = video.headers)
-                }
+        // A direct file carries its own size; an HLS playlist has none, so it stays unlabelled.
+        val sizes = entries.parallelMap { entry ->
+            entry.video?.let { FileSize.of(plainClient, it.videoUrl, it.headers ?: Headers.headersOf()) }
+        }
+        return entries.mapIndexed { index, entry ->
+            val video = entry.video
+            if (video == null) {
+                Video(entry.mirror.link, titleFor(entry.mirror), headers = headers(entry.mirror.link, "$baseUrl/"))
+            } else {
+                Video(video.videoUrl, FileSize.withSize(titleFor(entry.mirror), sizes[index]), headers = video.headers)
             }
+        }
     }
 
     private data class Resolved(val mirror: Mirror, val video: Video?, val playable: Boolean)
