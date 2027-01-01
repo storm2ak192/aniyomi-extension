@@ -36,6 +36,7 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import kotlin.coroutines.resume
+import extensions.utils.FileSize
 
 /**
  * FaselHD (Arabic) - movies, series, TV shows and anime.
@@ -339,9 +340,11 @@ class FaselHD : Source() {
                 val quality = QUALITY_HD.find(url)?.groupValues?.get(1)?.toIntOrNull()
                     ?: QUALITY_SD.find(url)?.groupValues?.get(1)?.toIntOrNull()
                     ?: return@forEach
+                // A direct file carries its own size; an HLS playlist has none, so it stays unlabelled.
+                val size = FileSize.of(plainClient, url, videoHeaders)
                 videos += Video(
                     videoUrl = url,
-                    videoTitle = "FaselHD - ${quality}p",
+                    videoTitle = FileSize.withSize("FaselHD - ${quality}p", size),
                     resolution = quality,
                     headers = videoHeaders,
                 )
